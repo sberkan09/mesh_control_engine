@@ -932,7 +932,18 @@ def tree_mesh(model, x, z):
     v = 0.8 + 0.32 * a
     m = model_mesh(model)
     m["tint"] = [round(v * (0.95 + 0.1 * b), 3), round(v, 3), round(v * (1.05 - 0.1 * b), 3), 1.0]
+    # M-VISUAL7 3: about one oak in eight turns early (a yellow-orange crown tone), picked by another position hash so the rng and the layout stay put.
+    c = math.sin(x * 7.7132 + z * 3.1091) * 24634.6345
+    if model == "tree_oak" and c - math.floor(c) < 0.125:
+        m["tint"] = [round(v * 1.35, 3), round(v * 0.95, 3), round(v * 0.5, 3), 1.0]
     return m
+
+
+def tree_shape(x, z, sc):
+    """M-VISUAL7 3: a tree's scale as (x, y, z) with its own tall/narrow or low/wide proportion (0.85..1.15, from a position hash)."""
+    h = math.sin(x * 5.3917 + z * 11.1737) * 31337.7331
+    w = 0.85 + 0.3 * (h - math.floor(h))
+    return (round(sc * w, 3), round(sc / w ** 0.5, 3), round(sc * w, 3))
 
 
 def canopy(scene, name, model, x, y0, z, sc):
@@ -963,7 +974,7 @@ def street_furniture(scene, rng, node_half):
                 model = "tree_oak" if rng.random() < 0.65 else "tree_pine"
                 sc = rng.uniform(0.7, 0.95)
                 scene.add("Street tree %s %+d %d" % (road_name(r), side, count),
-                          {"LocalTransform": tf((x, SIDEWALK_TOP, z), (sc, sc, sc), rng.uniform(0, 2 * math.pi)), "MeshRef": tree_mesh(model, x, z)})
+                          {"LocalTransform": tf((x, SIDEWALK_TOP, z), tree_shape(x, z, sc), rng.uniform(0, 2 * math.pi)), "MeshRef": tree_mesh(model, x, z)})
                 canopy(scene, "Street tree %s %+d %d" % (road_name(r), side, count), model, x, SIDEWALK_TOP, z, sc)
                 count += 1
                 lx += rng.uniform(26, 34)
