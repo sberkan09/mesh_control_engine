@@ -818,13 +818,13 @@ def paint(key, boxes, colour):
     return {"mesh": "guid:" + g, "material": "guid:" + G_MAT[colour], "cast_shadows": 0}
 
 
-def grass_cover(scene, name, cx, cz, hw, hd, seed):
+def grass_cover(scene, name, cx, cz, hw, hd, seed, density=1.0):
     """M-VISUAL4 1: instanced grass tufts over a park lawn (Foliage3D: GPU-culled, wind-swayed). A tuft is five thin upright blades in one mesh;
     the lawn's top is y = 0.1. About 1 tuft per m2, culled past 45 m, so a park costs nothing when it is out of sight."""
     blades = [(0.00, 0.14, 0.00, 0.03, 0.28, 0.03), (0.05, 0.10, 0.03, 0.025, 0.20, 0.025), (-0.05, 0.12, 0.02, 0.025, 0.24, 0.025),
               (0.02, 0.09, -0.05, 0.025, 0.18, 0.025), (-0.03, 0.11, -0.04, 0.025, 0.22, 0.025)]
     g = surface_mesh("tuft_grass", blades, SURFACES["grass"][0])
-    count = int(4 * hw * hd * 1.0)
+    count = int(4 * hw * hd * density)
     scene.add(name + " grass", {"LocalTransform": tf((cx, 0.1, cz)),
                                 "Foliage3D": {"mesh": "guid:" + g, "material": "guid:" + G_MAT["grass"], "tint": [0.55, 0.85, 0.4, 1],
                                               "tint_variation": [0.7, 0.8, 0.55, 1], "half_extents": [round(hw, 2), round(hd, 2)], "count": count,
@@ -1710,6 +1710,7 @@ def scene():
     street_decals(s, node_half)
     lawn_bands(s)
     lot_hedges(s)
+    lot_grass(s)
     write("scenes/city.mcscene", s.doc("city", G_SCENE))
     return len(s.ents), n_buildings
 
@@ -1732,6 +1733,18 @@ def lot_hedges(s):
                                     "seed": 5000 + i * 100 + j * 10 + len(name), "scale_min": 0.55, "scale_max": 0.8, "wind_amplitude": 0.0,
                                     "wind_frequency": 0.7, "wind_height": 0.3, "wind_gust": 0.0, "wind_flutter": 0.0, "cull_distance": 70,
                                     "cast_shadows": 0}})
+
+
+def lot_grass(s):
+    """M-VISUAL8 1: the building lots were bare dark lawn (notes/audit-day-3.png). A strip of the park tuft mesh, half the park density,
+    runs 3..13 m inside each block edge (behind the hedge row) so the grass reads from the sidewalk; the buildings keep their own footprint."""
+    for j in range(GRID - 1):
+        for i in range(GRID - 1):
+            x0, x1, z0, z1 = block_bounds(i, j)
+            cx, cz = (x0 + x1) / 2, (z0 + z1) / 2
+            for k, (x, z, hx, hz) in enumerate(((cx, z0 + 8.0, (x1 - x0) / 2 - 3, 5.0), (cx, z1 - 8.0, (x1 - x0) / 2 - 3, 5.0),
+                                                (x0 + 8.0, cz, 5.0, (z1 - z0) / 2 - 3), (x1 - 8.0, cz, 5.0, (z1 - z0) / 2 - 3))):
+                grass_cover(s, "Lot %d_%d %d" % (i, j, k), x, z, hx, hz, 7000 + i * 100 + j * 10 + k, 0.5)
 
 
 def lawn_bands(s):
