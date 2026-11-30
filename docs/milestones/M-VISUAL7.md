@@ -8,3 +8,11 @@ Added 2026-11-28, owner: the M-VISUAL routine 2 thread, from a fresh look at the
 | 2 | Lot edges have no hedge, fence or wall against the sidewalk, so the lawn runs into the paving. A low hedge or fence row along the lot edge, built from the existing `bush` prop or a thin slab | | tried 2026-11-28, not shipped: a 1 m tall green-tinted `grass` slab hedge on all four sides of every block (64 slabs, 4 meshes, `notes/hedge-after.png`) reads as a slightly different strip of lawn with a dark side in the day frame, not as a hedge; it needs a real hedge texture or the `bush` prop in a row (many instances) to show  Done 2026-11-30 as bushes, not slabs: one `Foliage3D` per block side scatters the `bush` model (scale 0.55..0.8, about one per 1.1 m, culled past 70 m, no collider) 0.8 m inside the lot edge, so the lawn edge reads as a hedge row (`notes/hedge2-after.png`; 64 new `Hedge` entities, no new mesh) |
 | 3 | Street trees share one trunk colour and one leaf mass (M-VISUAL4 6 varied the tone only). Vary the trunk and crown scale per tree | done 2026-11-28: street trees get their own tall/narrow or low/wide proportion (0.85..1.15 by a position hash, `tree_shape`) and about one oak in eight an early yellow-orange crown tone, both from position hashes so the layout does not move (`notes/trees-after.png`; content only) |
 | 4 | Shopfront glass with a room behind each pane: needs a non-square interior cell grid in `MCE_GLSL_INTERIOR` and a new material parameter (see M-VISUAL6 step 1); render core, review before merge, deferred | deferred |
+
+## M-VISUAL8 (continuation, 2026-11-30)
+
+Fresh day frame `notes/audit-day-3.png` after #1387. Content-only steps; record and merge as for M-VISUAL7.
+
+| # | Step | State |
+|---|---|---|
+| 1 | Building lots are bare dark lawn (only the park lawns had grass tufts). Strip of the park tuft mesh, half the park density, 3..13 m inside each block edge behind the hedge | done 2026-11-30 (`lot_grass`, 256 `Lot` strips; `notes/lotgrass-after.png`; no new mesh) |
