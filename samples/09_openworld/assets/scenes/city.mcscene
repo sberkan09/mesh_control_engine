@@ -88672,6 +88672,2822 @@
      ]
     }
    }
+  },
+  {
+   "id": 3327,
+   "name": "Hedge 0_0 north",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -375.0,
+      0.0,
+      -491.2
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      117.0,
+      0.3
+     ],
+     "count": 212,
+     "seed": 5005,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3328,
+   "name": "Hedge 0_0 south",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -375.0,
+      0.0,
+      -258.8
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      117.0,
+      0.3
+     ],
+     "count": 212,
+     "seed": 5005,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3329,
+   "name": "Hedge 0_0 west",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -491.2,
+      0.0,
+      -375.0
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      117.0
+     ],
+     "count": 212,
+     "seed": 5004,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3330,
+   "name": "Hedge 0_0 east",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -258.8,
+      0.0,
+      -375.0
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      117.0
+     ],
+     "count": 212,
+     "seed": 5004,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3331,
+   "name": "Hedge 1_0 north",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -126.75,
+      0.0,
+      -491.2
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      115.25,
+      0.3
+     ],
+     "count": 209,
+     "seed": 5105,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3332,
+   "name": "Hedge 1_0 south",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -126.75,
+      0.0,
+      -258.8
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      115.25,
+      0.3
+     ],
+     "count": 209,
+     "seed": 5105,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3333,
+   "name": "Hedge 1_0 west",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -241.2,
+      0.0,
+      -375.0
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      117.0
+     ],
+     "count": 212,
+     "seed": 5104,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3334,
+   "name": "Hedge 1_0 east",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -12.3,
+      0.0,
+      -375.0
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      117.0
+     ],
+     "count": 212,
+     "seed": 5104,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3335,
+   "name": "Hedge 2_0 north",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      126.75,
+      0.0,
+      -491.2
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      115.25,
+      0.3
+     ],
+     "count": 209,
+     "seed": 5205,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3336,
+   "name": "Hedge 2_0 south",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      126.75,
+      0.0,
+      -258.8
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      115.25,
+      0.3
+     ],
+     "count": 209,
+     "seed": 5205,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3337,
+   "name": "Hedge 2_0 west",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      12.3,
+      0.0,
+      -375.0
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      117.0
+     ],
+     "count": 212,
+     "seed": 5204,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3338,
+   "name": "Hedge 2_0 east",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      241.2,
+      0.0,
+      -375.0
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      117.0
+     ],
+     "count": 212,
+     "seed": 5204,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3339,
+   "name": "Hedge 3_0 north",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      375.0,
+      0.0,
+      -491.2
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      117.0,
+      0.3
+     ],
+     "count": 212,
+     "seed": 5305,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3340,
+   "name": "Hedge 3_0 south",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      375.0,
+      0.0,
+      -258.8
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      117.0,
+      0.3
+     ],
+     "count": 212,
+     "seed": 5305,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3341,
+   "name": "Hedge 3_0 west",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      258.8,
+      0.0,
+      -375.0
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      117.0
+     ],
+     "count": 212,
+     "seed": 5304,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3342,
+   "name": "Hedge 3_0 east",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      491.2,
+      0.0,
+      -375.0
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      117.0
+     ],
+     "count": 212,
+     "seed": 5304,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3343,
+   "name": "Hedge 0_1 north",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -375.0,
+      0.0,
+      -241.2
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      117.0,
+      0.3
+     ],
+     "count": 212,
+     "seed": 5015,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3344,
+   "name": "Hedge 0_1 south",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -375.0,
+      0.0,
+      -12.3
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      117.0,
+      0.3
+     ],
+     "count": 212,
+     "seed": 5015,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3345,
+   "name": "Hedge 0_1 west",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -491.2,
+      0.0,
+      -126.75
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      115.25
+     ],
+     "count": 209,
+     "seed": 5014,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3346,
+   "name": "Hedge 0_1 east",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -258.8,
+      0.0,
+      -126.75
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      115.25
+     ],
+     "count": 209,
+     "seed": 5014,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3347,
+   "name": "Hedge 1_1 north",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -126.75,
+      0.0,
+      -241.2
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      115.25,
+      0.3
+     ],
+     "count": 209,
+     "seed": 5115,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3348,
+   "name": "Hedge 1_1 south",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -126.75,
+      0.0,
+      -12.3
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      115.25,
+      0.3
+     ],
+     "count": 209,
+     "seed": 5115,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3349,
+   "name": "Hedge 1_1 west",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -241.2,
+      0.0,
+      -126.75
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      115.25
+     ],
+     "count": 209,
+     "seed": 5114,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3350,
+   "name": "Hedge 1_1 east",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -12.3,
+      0.0,
+      -126.75
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      115.25
+     ],
+     "count": 209,
+     "seed": 5114,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3351,
+   "name": "Hedge 2_1 north",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      126.75,
+      0.0,
+      -241.2
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      115.25,
+      0.3
+     ],
+     "count": 209,
+     "seed": 5215,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3352,
+   "name": "Hedge 2_1 south",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      126.75,
+      0.0,
+      -12.3
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      115.25,
+      0.3
+     ],
+     "count": 209,
+     "seed": 5215,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3353,
+   "name": "Hedge 2_1 west",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      12.3,
+      0.0,
+      -126.75
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      115.25
+     ],
+     "count": 209,
+     "seed": 5214,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3354,
+   "name": "Hedge 2_1 east",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      241.2,
+      0.0,
+      -126.75
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      115.25
+     ],
+     "count": 209,
+     "seed": 5214,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3355,
+   "name": "Hedge 3_1 north",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      375.0,
+      0.0,
+      -241.2
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      117.0,
+      0.3
+     ],
+     "count": 212,
+     "seed": 5315,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3356,
+   "name": "Hedge 3_1 south",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      375.0,
+      0.0,
+      -12.3
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      117.0,
+      0.3
+     ],
+     "count": 212,
+     "seed": 5315,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3357,
+   "name": "Hedge 3_1 west",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      258.8,
+      0.0,
+      -126.75
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      115.25
+     ],
+     "count": 209,
+     "seed": 5314,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3358,
+   "name": "Hedge 3_1 east",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      491.2,
+      0.0,
+      -126.75
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      115.25
+     ],
+     "count": 209,
+     "seed": 5314,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3359,
+   "name": "Hedge 0_2 north",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -375.0,
+      0.0,
+      12.3
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      117.0,
+      0.3
+     ],
+     "count": 212,
+     "seed": 5025,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3360,
+   "name": "Hedge 0_2 south",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -375.0,
+      0.0,
+      241.2
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      117.0,
+      0.3
+     ],
+     "count": 212,
+     "seed": 5025,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3361,
+   "name": "Hedge 0_2 west",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -491.2,
+      0.0,
+      126.75
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      115.25
+     ],
+     "count": 209,
+     "seed": 5024,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3362,
+   "name": "Hedge 0_2 east",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -258.8,
+      0.0,
+      126.75
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      115.25
+     ],
+     "count": 209,
+     "seed": 5024,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3363,
+   "name": "Hedge 1_2 north",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -126.75,
+      0.0,
+      12.3
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      115.25,
+      0.3
+     ],
+     "count": 209,
+     "seed": 5125,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3364,
+   "name": "Hedge 1_2 south",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -126.75,
+      0.0,
+      241.2
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      115.25,
+      0.3
+     ],
+     "count": 209,
+     "seed": 5125,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3365,
+   "name": "Hedge 1_2 west",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -241.2,
+      0.0,
+      126.75
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      115.25
+     ],
+     "count": 209,
+     "seed": 5124,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3366,
+   "name": "Hedge 1_2 east",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -12.3,
+      0.0,
+      126.75
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      115.25
+     ],
+     "count": 209,
+     "seed": 5124,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3367,
+   "name": "Hedge 2_2 north",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      126.75,
+      0.0,
+      12.3
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      115.25,
+      0.3
+     ],
+     "count": 209,
+     "seed": 5225,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3368,
+   "name": "Hedge 2_2 south",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      126.75,
+      0.0,
+      241.2
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      115.25,
+      0.3
+     ],
+     "count": 209,
+     "seed": 5225,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3369,
+   "name": "Hedge 2_2 west",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      12.3,
+      0.0,
+      126.75
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      115.25
+     ],
+     "count": 209,
+     "seed": 5224,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3370,
+   "name": "Hedge 2_2 east",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      241.2,
+      0.0,
+      126.75
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      115.25
+     ],
+     "count": 209,
+     "seed": 5224,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3371,
+   "name": "Hedge 3_2 north",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      375.0,
+      0.0,
+      12.3
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      117.0,
+      0.3
+     ],
+     "count": 212,
+     "seed": 5325,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3372,
+   "name": "Hedge 3_2 south",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      375.0,
+      0.0,
+      241.2
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      117.0,
+      0.3
+     ],
+     "count": 212,
+     "seed": 5325,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3373,
+   "name": "Hedge 3_2 west",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      258.8,
+      0.0,
+      126.75
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      115.25
+     ],
+     "count": 209,
+     "seed": 5324,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3374,
+   "name": "Hedge 3_2 east",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      491.2,
+      0.0,
+      126.75
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      115.25
+     ],
+     "count": 209,
+     "seed": 5324,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3375,
+   "name": "Hedge 0_3 north",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -375.0,
+      0.0,
+      258.8
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      117.0,
+      0.3
+     ],
+     "count": 212,
+     "seed": 5035,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3376,
+   "name": "Hedge 0_3 south",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -375.0,
+      0.0,
+      491.2
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      117.0,
+      0.3
+     ],
+     "count": 212,
+     "seed": 5035,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3377,
+   "name": "Hedge 0_3 west",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -491.2,
+      0.0,
+      375.0
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      117.0
+     ],
+     "count": 212,
+     "seed": 5034,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3378,
+   "name": "Hedge 0_3 east",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -258.8,
+      0.0,
+      375.0
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      117.0
+     ],
+     "count": 212,
+     "seed": 5034,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3379,
+   "name": "Hedge 1_3 north",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -126.75,
+      0.0,
+      258.8
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      115.25,
+      0.3
+     ],
+     "count": 209,
+     "seed": 5135,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3380,
+   "name": "Hedge 1_3 south",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -126.75,
+      0.0,
+      491.2
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      115.25,
+      0.3
+     ],
+     "count": 209,
+     "seed": 5135,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3381,
+   "name": "Hedge 1_3 west",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -241.2,
+      0.0,
+      375.0
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      117.0
+     ],
+     "count": 212,
+     "seed": 5134,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3382,
+   "name": "Hedge 1_3 east",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      -12.3,
+      0.0,
+      375.0
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      117.0
+     ],
+     "count": 212,
+     "seed": 5134,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3383,
+   "name": "Hedge 2_3 north",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      126.75,
+      0.0,
+      258.8
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      115.25,
+      0.3
+     ],
+     "count": 209,
+     "seed": 5235,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3384,
+   "name": "Hedge 2_3 south",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      126.75,
+      0.0,
+      491.2
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      115.25,
+      0.3
+     ],
+     "count": 209,
+     "seed": 5235,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3385,
+   "name": "Hedge 2_3 west",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      12.3,
+      0.0,
+      375.0
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      117.0
+     ],
+     "count": 212,
+     "seed": 5234,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3386,
+   "name": "Hedge 2_3 east",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      241.2,
+      0.0,
+      375.0
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      117.0
+     ],
+     "count": 212,
+     "seed": 5234,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3387,
+   "name": "Hedge 3_3 north",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      375.0,
+      0.0,
+      258.8
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      117.0,
+      0.3
+     ],
+     "count": 212,
+     "seed": 5335,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3388,
+   "name": "Hedge 3_3 south",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      375.0,
+      0.0,
+      491.2
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      117.0,
+      0.3
+     ],
+     "count": 212,
+     "seed": 5335,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3389,
+   "name": "Hedge 3_3 west",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      258.8,
+      0.0,
+      375.0
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      117.0
+     ],
+     "count": 212,
+     "seed": 5334,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
+  },
+  {
+   "id": 3390,
+   "name": "Hedge 3_3 east",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      491.2,
+      0.0,
+      375.0
+     ]
+    },
+    "Foliage3D": {
+     "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
+     "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
+     "tint": [
+      1.2,
+      1.7,
+      0.95,
+      1
+     ],
+     "tint_variation": [
+      0.15,
+      0.2,
+      0.1,
+      1
+     ],
+     "half_extents": [
+      0.3,
+      117.0
+     ],
+     "count": 212,
+     "seed": 5334,
+     "scale_min": 0.55,
+     "scale_max": 0.8,
+     "wind_amplitude": 0.0,
+     "wind_frequency": 0.7,
+     "wind_height": 0.3,
+     "wind_gust": 0.0,
+     "wind_flutter": 0.0,
+     "cull_distance": 70,
+     "cast_shadows": 0
+    }
+   }
   }
  ]
 }
