@@ -14,6 +14,7 @@
 
 #include "mce/containers/array.h"
 #include "mce/fixed_string.h"
+#include "mce/result.h"
 #include "mce/string_id.h"
 
 namespace mce {
@@ -56,6 +57,13 @@ public:
     bool set_from_string(StringView text, bool force = false);
     void to_string(FixedString<128>& out) const;
     void reset();
+    // Makes `text` the default (what reset() shows, and what the settings file measures "changed" against). A value
+    // given on the command line, or already moved off the old default, stays. False when `text` does not parse.
+    bool set_default(StringView text);
+    // True once the command line gave this convar a value: that value beats a project default and a saved option.
+    bool from_command_line() const { return from_command_line_; }
+    void mark_command_line() { from_command_line_ = true; }
+    bool is_default() const;
 
     const char* name() const { return name_; }
     const char* help() const { return help_; }
@@ -67,6 +75,9 @@ public:
     static ConVar* find(StringId id);
     // All registered convars sorted by name (console listing, settings save).
     static void collect(Array<ConVar*>& out);
+    // Takes it off the registry before its destructor runs: a game module's convars when the
+    // loader may keep the module mapped after unloading it (module_host.cpp). Idempotent.
+    void unlink();
 
 private:
     void link();
@@ -86,6 +97,7 @@ private:
     FixedString<128> default_str_;
     ChangeFn on_change_ = nullptr;
     ConVar* next_ = nullptr;
+    bool from_command_line_ = false;
 };
 
 class ConFunc {
@@ -104,6 +116,7 @@ public:
 
     static ConFunc* find(StringId id);
     static void collect(Array<ConFunc*>& out);
+    void unlink();  // as ConVar::unlink
 
 private:
     const char* name_;
@@ -118,7 +131,12 @@ namespace console {
 // Returns false when the name is unknown or the value fails to parse.
 bool execute(StringView line);
 // Applies argv per the command-line rules above. Returns the number of unknown entries.
-u32 parse_command_line(int argc, const char* const* argv);
+// With `defer_unknown`, unknown `-name [value]` entries are kept quietly instead of warned about,
+// for apply_deferred_command_line() once later code (a game module's MCE_CVARs) has registered.
+u32 parse_command_line(int argc, const char* const* argv, bool defer_unknown = false);
+// Applies the entries a defer_unknown parse kept, warning about the ones still unknown, and
+// forgets them. Returns the number still unknown or rejected. argv must still be alive.
+u32 apply_deferred_command_line();
 // True after parse_command_line saw -help (the `help` convar): the app prints print_help and
 // exits 0 instead of running.
 bool help_requested();
@@ -131,6 +149,24 @@ void print_help(const char* app_name, const char* usage, std::FILE* out = nullpt
 // still set them (a game's own slow-motion). Allowed by default (development builds).
 void set_cheats_allowed(bool allowed);
 bool cheats_allowed();
+// Saved convars (CVarFlags::Saved: options a player changes, like volumes and the quality tier)
+// kept in a settings file of "name value" lines between runs. load_settings applies each line to a
+// Saved convar still at its default (a command-line value wins) and remembers every Saved value as
+// it then stands; save_settings writes the file's lines back with the Saved convars changed since
+// then, so a command-line value is never written. Lines naming a convar not registered yet (a game
+// module's) are kept and applied by a later load_settings. A missing file is no error.
+// set_defaults reads a file of the same "name value" lines (blanks between them skipped) and makes each a convar's
+// default (a project's own defaults, shipped beside its pack), before load_settings: a command-line value still wins,
+// a player's saved value still wins, and a default is never written to the settings file. Unknown names, rejected
+// values, Cheat convars while cheats are locked and ReadOnly convars are warned about and skipped; a missing file is
+// no error.
+Result<void> set_defaults(StringView path);
+// The same lines from memory (the convar-defaults chunk of a pack); the rules above hold.
+void set_defaults_text(StringView text);
+Result<void> load_settings(StringView path);
+Result<void> save_settings(StringView path);
+// Bumped whenever a Saved convar changes: a host writes the settings file when it moves.
+u64 saved_generation();
 }  // namespace console
 
 }  // namespace mce

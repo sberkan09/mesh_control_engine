@@ -12,7 +12,17 @@ else()
 endif()
 mce_add_library(mce_editor_layer UMBRELLA
     SOURCES
+        src/animation_panel.cpp
+        src/bt_panel.cpp
         src/asset_panel.cpp
+        src/material_panel.cpp
+        src/particle_panel.cpp
+        src/scenes_panel.cpp
+        src/sequence_panel.cpp
+        src/mixer_panel.cpp
+        src/layout_panel.cpp
+        src/source_panel.cpp
+        src/strings_panel.cpp
         src/draw_clip.cpp
         src/editor_shell.cpp
         src/imgui_draw_ctx.cpp
@@ -21,8 +31,13 @@ mce_add_library(mce_editor_layer UMBRELLA
         src/panels.cpp
         src/play_panel.cpp
         src/profiler_panel.cpp
+        src/project_settings_panel.cpp
         src/scene_panels.cpp
+        src/skeleton_panel.cpp
+        src/terrain_panel.cpp
         src/tilemap_panel.cpp
+        src/timeline_panel.cpp
+        src/ui_panel.cpp
     PUBLIC_DEPS
         mce::mce_editor_core
         mce::mce_platform

@@ -1,5 +1,8 @@
 #include "mce/liveops/remote_config.h"
 
+#include <charconv>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 #include "mce/asset/asset_system.h"
@@ -112,6 +115,75 @@ const char* config_type_name(ConfigType t) {
     return "int";
 }
 
+namespace {
+
+bool equals_nocase(StringView a, const char* b) {
+    const usize n = std::strlen(b);
+    if (a.size() != n) return false;
+    for (usize i = 0; i < n; ++i) {
+        char c = a[i];
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        if (c != b[i]) return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+bool parse_config_value(const ConfigValues& defaults, StringView key, StringView text, ConfigValue& out) {
+    const ConfigValue* def = defaults.find(key);
+    if (!def) return false;
+    ConfigValue v;
+    v.key = def->key;
+    v.type = def->type;
+    const char* first = text.data();
+    const char* last = text.data() + text.size();
+    switch (def->type) {
+        case ConfigType::Int: {
+            if (!text.empty() && text[0] == '+') ++first;  // from_chars takes no '+'
+            const auto r = std::from_chars(first, last, v.i);
+            if (text.empty() || r.ec != std::errc() || r.ptr != last) return false;
+            break;
+        }
+        case ConfigType::Float: {
+            // std::from_chars for floating point is missing before iOS 26 and deleted in the NDK's libc++:
+            // strtod on a NUL-terminated copy, refusing what from_chars would (spaces, a second sign, hex).
+            if (!text.empty() && text[0] == '+') ++first;
+            const StringView rest(first, static_cast<usize>(last - first));
+            FixedString<64> tmp(rest);
+            if (tmp.truncated() || tmp.empty() || tmp.c_str()[0] == '+' || (first != text.data() && tmp.c_str()[0] == '-'))
+                return false;
+            for (const char c : rest)
+                if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 'x' || c == 'X' || c == 'p' || c == 'P')
+                    return false;
+            char* end = nullptr;
+            v.f = std::strtod(tmp.c_str(), &end);
+            if (end != tmp.c_str() + tmp.size() || !std::isfinite(v.f)) return false;
+            break;
+        }
+        case ConfigType::Bool: {
+            static const char* const kTrue[] = {"true", "1", "t", "yes", "y", "on"};
+            static const char* const kFalse[] = {"false", "0", "f", "no", "n", "off"};
+            bool known = false;
+            for (const char* w : kTrue)
+                if (equals_nocase(text, w)) {
+                    v.i = 1;
+                    known = true;
+                }
+            for (const char* w : kFalse)
+                if (equals_nocase(text, w)) known = true;
+            if (!known) return false;
+            break;
+        }
+        case ConfigType::String:
+            if (text.size() > 255) return false;
+            v.s.assign(text);
+            break;
+    }
+    out = v;
+    return true;
+}
+
 const ConfigValue* ConfigValues::find(StringView key) const {
     for (const ConfigValue& v : values_)
         if (v.key.view() == key) return &v;
@@ -191,6 +263,7 @@ u64 hash_config(const ConfigValues& v) {
 void FileConfigFetcher::fetch(ConfigFetchSink& sink) {
     asset::AssetSystem assets;
     const StringView roots[1] = {path_.view()};
+    // A fetched config is data: the default mount options drop any script it carries.
     if (!assets.mount(Span<const StringView>(roots, 1))) {
         MCE_LOG_WARN("remote_config: cannot read {}", path_.view());
         return sink.fetch_failed();

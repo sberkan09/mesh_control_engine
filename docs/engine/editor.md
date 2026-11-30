@@ -59,7 +59,10 @@ umbrella) that is the only way.
   scale, hand-rolled); `EditorCamera2D`, `pick_entity` (`viewport2d.h`, CPU picking);
   `PreviewRenderer` (`preview_renderer.h`, the kit extract plus overlays); `OrbitCamera`,
   `OrbitColliders` (`orbit_camera.h`, the 3D orbit view gated by `World3D::camera_sweep`);
-  `TilemapDocument`, `TilemapEditor` (`tilemap_editor.h`); `ConsoleModel` (`console_model.h`);
+  `TilemapDocument`, `TilemapEditor` (`tilemap_editor.h`); `TimelineEditor`, `TimelinePreview`,
+  `sample_timeline_track`, `snap_time` (`timeline_editor.h`; the Timeline panel, M-CINEMA step 2);
+  `AnimGraphEditor`, `AnimPreview`, `mesh_clips` (`animgraph_editor.h`; the Animation panel, M-CINEMA step 3);
+  `BtEditor`, `bt_play_brains`, `bt_live`, `bt_push_to_play` (`bt_editor.h`; the Behavior Tree panel, M-AI step 5); `ConsoleModel` (`console_model.h`);
   `PerfMonitor` (`perf_monitor.h`, the Profiler panel's data); `StubWorld` (`stub_world.h`, the M0
   viewport content shown when no project is open).
 
@@ -75,7 +78,10 @@ scissor state). ImGui platform and renderer backends are in `layer/src/` and ren
 `scene_info`, `scene_list_entities`, `scene_get_entity`, `asset_list`, `asset_set_import_settings`, `asset_delete`,
 `entity_create`, `entity_delete`, `entity_duplicate`, `scene_clear`, `component_add`, `component_remove`, `component_set`,
 `scene_new`, `scene_open`, `scene_save`, `scene_undo`, `scene_redo`, `cook_run`, `cook_errors`,
-`run_headless`, `console_list`, `console_exec`.
+`run_headless`, `console_list`, `console_exec`. Asset authoring (`mcp/src/asset_tools.cpp`, M-DATA-REACH 1): `asset_schema`,
+`asset_create`, `asset_write`, `asset_read`, `tilemap_paint`; each document is cooked in memory with `cook::cook_document`
+before it is written. Terrain tools (`mcp/src/tools_terrain.cpp`, M-TERRAIN 6): `terrain_sculpt`, `terrain_paint`,
+`terrain_import`, `terrain_generate` over `editor::TerrainDocument`. A tool group lives in its own file and adds its table to `tool_table()` (`tools.h`).
 
 Project MCP server (M9): a scene that uses a game's components cannot be opened or edited without
 them (`unknown component type`). `mce_mcp --module <lib<game>.so> --project projects/<Name>
@@ -147,6 +153,10 @@ rehearsal: new scene -> author -> save -> cook --pack -> the player runs it"), `
 `test_play_session.cpp` ("play: enter builds the player's world from the document; same hash as
 mce_player", "play: Play -> Stop -> Play gives the same first-tick state and the same run"),
 `test_hot_reload.cpp`, `test_transform_gizmo.cpp`, `test_asset_browser.cpp`, `test_tilemap.cpp`,
+`test_animgraph_editor.cpp` (graph round trip, edits and undo on disk, clip list, the preview posing a clip
+and running the graph without touching the document), `test_bt_editor.cpp` (tree round trip, node and key
+edits and refusals, undo on disk, a tree that does not cook, the debugger on a playing brain), `test_timeline_editor.cpp` ("timeline editor: the preview scrubs the play world and never touches the document",
+record mode, undo on disk),
 `test_orbit_camera.cpp`, `test_perf_monitor.cpp`, `test_console_model.cpp`, `test_draw_clip.cpp`,
 `test_stub_world.cpp`, `test_mod_project.cpp` ("mod project: the editor mounts the game's pack behind
 the mod"). It depends on `mce_player` being built.
@@ -154,11 +164,12 @@ the mod"). It depends on `mce_player` being built.
 MCP (`tests/mcp/`): ctest `test_mcp` (JSON-RPC framing, tools through the funnel, undo/redo,
 persistence rails, cheats refused, the game install and `inspect`, `cook_run` adopt, "FR-EDT-160 gate: MCP edit == SceneCommand edit (same .mcscene
 bytes, same run_headless hash, same as mce_player)", and a fuzz case); `mcp_transcript` (drives the
-real `mce_mcp` over pipes against `transcripts/demo_edit.golden.jsonl`); `mcp_symbol_wall` (no
+real `mce_mcp` over pipes against `transcripts/demo_edit.golden.jsonl`); `test_mcp_bt.cpp` (the `bt_*` tools: create, edit, refusals that leave the file as it was, and `bt_trace` over the demo), `mcp_symbol_wall` (no
 socket symbols in `mce_mcp_core`, no ImGui symbols in `mce_mcp_core` or `mce_mcp`; not on Windows).
 
 GPU (label `gpu`, `MCE_GPU_TESTS`): `editor_smoke` (default layout over the stub world),
-`editor_scene_smoke` and `editor_play_smoke` (over the cooked `samples/scene_demo`), and
+`editor_scene_smoke` and `editor_play_smoke` (over the cooked `samples/scene_demo`), `ai_demo_editor_bt`
+(the Behavior Tree panel over the playing `samples/ai_demo`), and
 `template_probe_editor_gpu` from the project template.
 
 ## Design records
@@ -178,12 +189,14 @@ GPU (label `gpu`, `MCE_GPU_TESTS`): `editor_smoke` (default layout over the stub
 
 ## Known gaps
 
-- Not built (M8 editor): the timeline / curve editor (FR-EDT-130 / FR-ENT-110), asset thumbnails,
+- Timeline panel (M-CINEMA step 2): curves use the timeline's ease presets, no free tangents; record
+  mode keys float-valued fields only (bool and integer fields are activation tracks, added by hand).
+- Not built (M8 editor): asset thumbnails,
   multi-scene tabs (one open document; a prefab opens in the same slot).
 - Prefab overrides target the instance root only; per-child overrides need a stable child id in the
   prefab format (M8 editor, "Model limits").
 - Tilemaps: no palette thumbnails, one layer per asset, no auto-tiling (ADR-0030 §8.5).
-- MCP (M4.5): no cancellation of a running tool, no attach-to-running-editor and no `render_frame`.
+- MCP (M4.5): no cancellation of a running tool and no attach-to-running-editor. `render_frame`, `render_sheet` and `image_diff` arrived with M-AGENT step 1 (`tools_render.cpp`), `module_build` / `module_test` (hot reload of the game module, `Server::reload_module`) with step 2 (`tools_code.cpp`), `test_run`, `playtest` and `run_headless`'s `trace` with step 3 (`tools_test.cpp`, `agent_sim.cpp`; `RunHooks` in `headless_run.h`), `mce://docs/...`, `docs_search`, the prompts and `engine_capabilities` with step 4 (`tools_docs.cpp`), the `gen_*` generators, `library_search` and `library_add` with step 5 (`tools_content.cpp`, `agent_gen.cpp`; the library is `library/library.json`), `project_check` and `ship_build` with step 6 (`tools_check.cpp`, `tools_code.cpp`), the event feed, locks, tasks, `scene_switch` and `scene_save`'s three-way merge with step 7 (`tools_team.cpp`, the `--agent` option).
   `run_headless` takes scripted input (`input`, an `InputScript`) but no recorded replay stream.
 - Play-in-editor runs the game's `install()` on a world with the project's input map: keys reach
   the game while the Viewport panel has focus (click it first) and the mouse while it is hovered.

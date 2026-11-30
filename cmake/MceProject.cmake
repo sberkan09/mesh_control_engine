@@ -95,15 +95,16 @@ function(mce_add_project game)
     endif()
 
     # The project's cook: the engine's component types plus the game's. Against the SDK the
-    # installed mce_cook loads the game module instead (below).
-    if(NOT MCE_SDK)
+    # installed mce_cook loads the game module instead (below). A cross build (Android/iOS) cannot
+    # run it, so it cooks with the host build's <game>_cook (MCE_HOST_BUILD_DIR, cmake/MceMobile.cmake).
+    if(NOT MCE_SDK AND NOT CMAKE_CROSSCOMPILING)
         add_executable(${game}_cook "${PROJECT_SOURCE_DIR}/tools/cook/main.cpp" "${PROJECT_SOURCE_DIR}/tools/cook/engine_components.cpp"
                                     ${ARG_TYPES})
         target_include_directories(${game}_cook PRIVATE ${includes})
-        # The game's TYPES may include an opt-in library's components (mce/kit/novel_components.h):
-        # its headers only, the cook does not link it.
+        # The engine's components include the opt-in kit_novel's (engine_components.cpp), so the
+        # cook links it.
         target_include_directories(${game}_cook PRIVATE ${dep_includes})
-        mce_engine_deps(cook_deps mce::mce_asset_cook mce::mce_gameplay_kit mce::mce_physics2d mce::mce_audio mce::mce_ecs_scene)
+        mce_engine_deps(cook_deps mce::mce_asset_cook mce::mce_gameplay_kit mce::mce_kit_novel mce::mce_physics2d mce::mce_audio mce::mce_ecs_scene)
         target_link_libraries(${game}_cook PRIVATE ${cook_deps})
         mce_apply_compile_policy(${game}_cook)
     endif()
@@ -147,6 +148,20 @@ function(mce_add_project game)
     if(MCE_SDK)
         set(cook_command "${MCE_COOK_EXE}" --module "$<TARGET_FILE:${game}_game>")
         set(cook_depends ${game}_game)
+    elseif(CMAKE_CROSSCOMPILING)
+        # The host build mirrors this tree: <host build>/projects/<name>/<game>_cook (scripts/ship.py
+        # --target android/ios --project builds it on the host preset first).
+        file(RELATIVE_PATH rel "${PROJECT_BINARY_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
+        if(MCE_HOST_BUILD_DIR)
+            set(host_cook "${MCE_HOST_BUILD_DIR}/${rel}/${game}_cook${CMAKE_HOST_EXECUTABLE_SUFFIX}")
+            set(cook_command "${host_cook}")
+            set(cook_depends "${host_cook}")
+        else()
+            set(cook_command ${CMAKE_COMMAND} -E echo
+                "${game}: a cross build cooks with the host's ${game}_cook: pass -DMCE_HOST_BUILD_DIR=<host build dir>"
+                COMMAND ${CMAKE_COMMAND} -E false)
+            set(cook_depends)
+        endif()
     else()
         set(cook_command "$<TARGET_FILE:${game}_cook>")
         set(cook_depends ${game}_cook)
@@ -172,6 +187,10 @@ function(mce_add_project game)
         # in the build tree the engine is found in the SDK.
         set_target_properties(${game} ${game}_game PROPERTIES BUILD_RPATH_USE_ORIGIN ON
                               BUILD_RPATH "${MCE_ORIGIN_RPATH};${MCE_LIB_DIR}")
+        if(MCE_BUILD_TESTS)  # the smoke test `ctest` and the MCP server's module_test run
+            add_test(NAME ${game}_headless_300 COMMAND ${game} -headless 1 -ticks 300)
+            set_tests_properties(${game}_headless_300 PROPERTIES PASS_REGULAR_EXPRESSION "300 ticks, [0-9]+ entities, state_hash")
+        endif()
         return()
     endif()
 
@@ -210,8 +229,11 @@ const bool kRegistered = (mce::editor::set_play_game_install(&${game}::install),
                                    "${PROJECT_SOURCE_DIR}/src/editor/mcp/app/engine_components.cpp" ${ARG_TYPES}
                                    ${ARG_GAME_SOURCES} "${mcp_hook}")
         target_include_directories(${game}_mcp PRIVATE ${includes})
-        mce_engine_deps(mcp_deps mce::mce_mcp_core mce::mce_module_host ${ARG_DEPS})
+        mce_engine_deps(mcp_deps mce::mce_mcp_core mce::mce_module_host mce::mce_kit_novel ${ARG_DEPS})
         target_link_libraries(${game}_mcp PRIVATE ${mcp_deps})
+        # render_frame draws with the project's host (the game is compiled into this server, not a module).
+        target_compile_definitions(${game}_mcp PRIVATE MCE_MCP_DEFAULT_PLAYER="$<TARGET_FILE:${game}>")
+        add_dependencies(${game}_mcp ${game})
         mce_apply_compile_policy(${game}_mcp)
     endif()
 
@@ -242,5 +264,90 @@ const bool kRegistered = (mce::editor::set_play_game_install(&${game}::install),
         # keeps the project folder quiet under -j.
         get_property(tests DIRECTORY PROPERTY TESTS)
         set_tests_properties(${tests} PROPERTIES RESOURCE_LOCK ${game}_module)
+    endif()
+endfunction()
+
+# mce_add_script_project(<dir>): the build of a script project (mce new --template script: Luau scripts
+# and data, an empty "games" list in <name>.mceproj, no CMakeLists.txt of its own; M-SCRIPT step 5).
+# The engine's CMake calls it for such a project directory (CMakeLists.txt, MCE_ONLY_PROJECT and
+# projects/). It defines <game> (game id: the project name in snake_case), the stock player runtime with
+# the pack and the project's start scene, and <game>_content, the pack cooked by mce_cook (the host
+# build's, MCE_HOST_COOK, in a cross build). That is the route to phones and the browser:
+# scripts/ship.py --project projects/<name> --target android|ios|web.
+function(mce_add_script_project dir)
+    file(GLOB mceproj "${dir}/*.mceproj")
+    list(LENGTH mceproj mceproj_count)
+    if(NOT mceproj_count EQUAL 1)
+        message(FATAL_ERROR "${dir}: expected one <name>.mceproj")
+    endif()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${mceproj}")
+    file(READ "${mceproj}" mceproj_text)
+    string(JSON name GET "${mceproj_text}" name)
+    string(JSON title ERROR_VARIABLE title_error GET "${mceproj_text}" title)
+    if(title_error)
+        set(title "${name}")
+    endif()
+    string(JSON start_scene ERROR_VARIABLE start_error GET "${mceproj_text}" start_scene)
+    if(start_error)
+        set(start_scene "")
+    endif()
+    string(REGEX REPLACE "^guid:" "" start_scene "${start_scene}")
+    # MyGame -> my_game, the same id new_project.py gives a game.
+    string(REGEX REPLACE "([a-z0-9])([A-Z])" "\\1_\\2" game "${name}")
+    string(REGEX REPLACE "[^A-Za-z0-9]+" "_" game "${game}")
+    string(TOLOWER "${game}" game)
+
+    set(host_cpp "${CMAKE_CURRENT_BINARY_DIR}/${game}_script_host.cpp")
+    file(CONFIGURE OUTPUT "${host_cpp}" CONTENT "// Generated by mce_add_script_project: the stock player with this project's pack.
+#include \"mce/player/player.h\"
+
+int main(int argc, char** argv) {
+    mce::player::PlayerDesc desc;
+    desc.app_name = MCE_PROJECT_NAME;
+    desc.title = MCE_PROJECT_TITLE;
+    desc.pack = \"assets.mce\";
+    desc.pack_fallback = MCE_PROJECT_PACK;
+    desc.start_scene = MCE_PROJECT_START_SCENE;
+    return mce::player::run(argc, argv, desc);
+}
+" @ONLY)
+    add_executable(${game} "${host_cpp}")
+
+    set(project_dir "${CMAKE_CURRENT_BINARY_DIR}/project")
+    set(pack "${project_dir}/assets.mce")
+    file(GLOB_RECURSE content CONFIGURE_DEPENDS "${dir}/assets/*")
+    if(CMAKE_CROSSCOMPILING)
+        if(MCE_HOST_COOK)
+            set(cook_command "${MCE_HOST_COOK}")
+            set(cook_depends "${MCE_HOST_COOK}")
+        else()
+            set(cook_command ${CMAKE_COMMAND} -E echo
+                "${game}: a cross build cooks with the host's mce_cook: pass -DMCE_HOST_COOK=<host mce_cook>"
+                COMMAND ${CMAKE_COMMAND} -E false)
+            set(cook_depends)
+        endif()
+    else()
+        set(cook_command "$<TARGET_FILE:mce_cook>")
+        set(cook_depends mce_cook)
+    endif()
+    add_custom_command(
+        OUTPUT "${pack}"
+        COMMAND ${CMAKE_COMMAND} -E rm -rf "${project_dir}/assets"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${dir}/assets" "${project_dir}/assets"
+        COMMAND ${cook_command} "${project_dir}" --pack --quiet ${MCE_COOK_TEXTURE_ARGS}
+        DEPENDS ${cook_depends} ${content}
+        COMMENT "Cooking ${game} content"
+        VERBATIM)
+    add_custom_target(${game}_content ALL DEPENDS "${pack}")
+
+    target_link_libraries(${game} PRIVATE mce::mce_player_runtime)
+    target_compile_definitions(${game} PRIVATE MCE_PROJECT_NAME="${game}" MCE_PROJECT_TITLE="${title}"
+                                               MCE_PROJECT_PACK="${pack}" MCE_PROJECT_START_SCENE="${start_scene}")
+    add_dependencies(${game} ${game}_content)
+    set_target_properties(${game} PROPERTIES MCE_SAMPLE_PACK "${pack}")
+    mce_apply_compile_policy(${game})
+    if(MCE_BUILD_TESTS)
+        add_test(NAME ${game}_headless_300 COMMAND ${game} -headless 1 -ticks 300)
+        set_tests_properties(${game}_headless_300 PROPERTIES PASS_REGULAR_EXPRESSION "300 ticks, [0-9]+ entities, state_hash")
     endif()
 endfunction()

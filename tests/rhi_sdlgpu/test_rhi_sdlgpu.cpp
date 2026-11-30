@@ -3,7 +3,9 @@
 
 #include <doctest/doctest.h>
 
+#include <chrono>
 #include <cstdlib>
+#include <thread>
 
 #include "mce/core.h"
 #include "mce/platform/platform.h"
@@ -53,7 +55,11 @@ struct Fixture {
     // A display or Vulkan driver that is missing (or an Xvfb that reset between test cases) fails the
     // test case instead of crashing it: every test returns early when `ok` is false.
     Fixture() {
+#ifdef _WIN32
+        _putenv_s("MCE_RHI", "sdlgpu");  // the window surface follows platform::gpu_api()
+#else
         setenv("MCE_RHI", "sdlgpu", 1);  // the window surface follows platform::gpu_api()
+#endif
         MCE_REQUIRE_OR_RETURN(platform::init().has_value());
         MCE_REQUIRE_OR_RETURN(platform::gpu_api() == platform::GpuApi::SdlGpu);
         platform::WindowDesc wd;
@@ -93,7 +99,9 @@ struct Fixture {
     }
 
     // Clear green, then a red triangle hugging the top-left: (-1,1) (-1,-1) (0,1) in NDC.
-    void record_scene(rhi::CommandBuffer& cmd, rhi::TextureHandle target, rhi::PipelineHandle pipe) {
+    // `timestamp_in_pass` < kMaxTimestamps: written inside the pass, after the draw.
+    void record_scene(rhi::CommandBuffer& cmd, rhi::TextureHandle target, rhi::PipelineHandle pipe,
+                      u32 timestamp_in_pass = ~0u) {
         rhi::PassAttachment color;
         color.texture = target;
         color.clear.color[0] = 0.0f;
@@ -116,6 +124,7 @@ struct Fixture {
         cmd.set_vertex_data(rhi::as_bytes(Span<const Vertex>(kVerts)));
         cmd.set_index_data(rhi::as_bytes(Span<const u16>(kIdx)), rhi::IndexFormat::U16);
         cmd.draw(3);
+        if (timestamp_in_pass < rhi::kMaxTimestamps) cmd.write_timestamp(timestamp_in_pass);
         cmd.end_pass();
     }
 
@@ -154,6 +163,7 @@ TEST_CASE("rhi_sdlgpu: device caps") {
     const rhi::DeviceCaps& caps = f.device->caps();
     CHECK(caps.api_major == 1);
     CHECK_FALSE(caps.timestamp_queries);
+    CHECK(caps.fence_timestamps);
     CHECK(caps.max_texture_size >= 4096);
     MESSAGE(caps.api_name.c_str() << " / " << caps.device_name.c_str());
 }
@@ -182,6 +192,50 @@ TEST_CASE("rhi_sdlgpu: clear + triangle to the backbuffer, read back") {
     CHECK(f.device->validation_error_count() == 0);
     f.device->destroy_pipeline(pipe);
     CHECK_FALSE(f.device->is_alive(pipe));
+}
+
+TEST_CASE("rhi_sdlgpu: fence timestamps split the submit, keep the frame intact and arrive frames later") {
+    Fixture f;
+    if (!f.ok) return;
+    const rhi::PipelineHandle pipe = f.make_pipeline();
+    if (pipe.is_null()) return;
+    f.device->begin_frame(0);
+    rhi::CommandBuffer cmd;
+    cmd.write_timestamp(0);
+    cmd.push_debug_scope("outer");  // open across the splits
+    f.record_scene(cmd, {}, pipe, 1);  // 1 inside the pass: stamped at its end
+    cmd.write_timestamp(2);
+    // A second draw after the splits: the uniforms set before them are pushed again into the new command buffer.
+    f.record_scene(cmd, {}, pipe);
+    cmd.pop_debug_scope();
+    cmd.write_timestamp(3);
+    f.device->submit(cmd);
+    const rhi::Extent2D bb = f.device->backbuffer_size();
+    MCE_REQUIRE_OR_RETURN(bb.width >= kW && bb.height >= kH);
+    Array<u8> px;
+    px.resize(usize(bb.width) * bb.height * 4);
+    MCE_REQUIRE_OR_RETURN(f.device->read_pixels({}, rhi::Rect2D{0, 0, bb.width, bb.height}, px.span()).has_value());
+    f.device->end_frame();
+    check_scene(px, bb.width, bb.height);
+    CHECK(f.device->last_frame_stats().draws == 2);
+
+    // The waiter thread stamps the fences; frame 0's set is published by a later begin_frame.
+    rhi::GpuTimestamps ts;
+    for (u64 frame = 1; frame < 200 && ts.frame_index == ~u64(0); ++frame) {
+        f.device->begin_frame(frame);
+        f.device->end_frame();
+        ts = f.device->last_gpu_timestamps();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK(ts.frame_index == 0);
+    CHECK(ts.written == 0xFu);
+    // GPU-busy time only grows along the frame.
+    CHECK(ts.ms(0, 1) >= 0.0);
+    CHECK(ts.ms(1, 2) >= 0.0);
+    CHECK(ts.ms(2, 3) >= 0.0);
+    CHECK(ts.ms(0, 3) < 1000.0);
+    CHECK(f.device->validation_error_count() == 0);
+    f.device->destroy_pipeline(pipe);
 }
 
 TEST_CASE("rhi_sdlgpu: offscreen color target + persistent buffers") {
@@ -299,12 +353,24 @@ layout(std430, binding = 4) buffer Out { uint v[]; };
 void main() { v[gl_WorkGroupID.x] = 7u; }
 )";
 
+// Writes two indexed draw commands for draw_indirect_buffer: the quad's second triangle, once, and
+// its first triangle zero times (a culled draw).
+constexpr const char* kDrawArgsCS = R"(#version 450 core
+layout(local_size_x = 1) in;
+layout(std430, binding = 5) buffer Args { uint cmds[10]; };
+void main() {
+    cmds[0] = 3u; cmds[1] = 1u; cmds[2] = 3u; cmds[3] = 0u; cmds[4] = 0u;
+    cmds[5] = 3u; cmds[6] = 0u; cmds[7] = 0u; cmds[8] = 0u; cmds[9] = 0u;
+}
+)";
+
 constexpr const char* kImageWriteCS = R"(#version 450 core
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(rgba8, binding = 0) uniform writeonly image2D u_out;
 void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
-    imageStore(u_out, p, vec4(float(p.x) / 255.0, p.y == 0 ? 1.0 : 0.0, 0.5, 1.0));
+    // Blue 128 / 255, not 0.5: 127.5 is a rounding tie a driver may store as 127 (NVIDIA does).
+    imageStore(u_out, p, vec4(float(p.x) / 255.0, p.y == 0 ? 1.0 : 0.0, 128.0 / 255.0, 1.0));
 }
 )";
 
@@ -401,6 +467,66 @@ TEST_CASE("rhi_sdlgpu: dispatch_indirect reads arguments a dispatch wrote") {
     CHECK(v[0] == 7);
     CHECK(v[2] == 7);
     CHECK(v[3] == 0);  // three groups, not four
+    CHECK(f.device->validation_error_count() == 0);
+}
+
+TEST_CASE("rhi_sdlgpu: draw_indirect_buffer draws the commands a dispatch wrote") {
+    Fixture f;
+    if (!f.ok) return;
+    const rhi::PipelineHandle pipe = f.make_pipeline();
+    const rhi::PipelineHandle args_pipe = make_compute(*f.device, kDrawArgsCS, "draw_args.comp");
+    if (pipe.is_null() || args_pipe.is_null()) return;
+    rhi::TextureDesc td;
+    td.size = {64, 64};
+    td.format = rhi::TextureFormat::RGBA8_UNorm;
+    td.usage = rhi::TextureUsage::SampledColorTarget;
+    const rhi::TextureHandle rt = f.device->create_texture(td);
+    // A full-target quad split along its diagonal: (0,1,2) below it, (0,2,3) above it.
+    static constexpr Vertex kQuad[] = {
+        {-1, -1, 0xFFFF0000u}, {1, -1, 0xFFFF0000u}, {1, 1, 0xFFFF0000u}, {-1, 1, 0xFFFF0000u}};
+    static constexpr u32 kQuadIdx[] = {0, 1, 2, 0, 2, 3};
+    const rhi::BufferHandle vb = f.device->create_buffer({rhi::BufferUsage::Vertex, sizeof(kQuad), "quad.vb"},
+                                                         rhi::as_bytes(Span<const Vertex>(kQuad)));
+    const rhi::BufferHandle ib = f.device->create_buffer({rhi::BufferUsage::Index, sizeof(kQuadIdx), "quad.ib"},
+                                                         rhi::as_bytes(Span<const u32>(kQuadIdx)));
+    const rhi::BufferHandle args =
+        f.device->create_buffer({rhi::BufferUsage::IndirectArgs, 2 * sizeof(rhi::DrawIndexedIndirectCommand), "draw.args"});
+
+    f.device->begin_frame(0);
+    rhi::CommandBuffer cmd;
+    cmd.bind_pipeline(args_pipe);
+    cmd.bind_storage_buffer(rhi::bank::kLightPool, args, 0, 0);
+    cmd.dispatch(1);
+    cmd.barrier(rhi::barrier::kIndirect);
+    rhi::PassAttachment color;
+    color.texture = rt;
+    color.clear.color[1] = 1.0f;
+    color.clear.color[3] = 1.0f;
+    rhi::RenderPassDesc pass;
+    pass.colors = Span<const rhi::PassAttachment>(&color, 1);
+    static constexpr f32 kOffsetScale[4] = {0, 0, 1, 1};
+    cmd.begin_pass(pass);
+    cmd.bind_pipeline(pipe);
+    cmd.set_uniforms(rhi::bank::kFrame, rhi::as_bytes(kOffsetScale));
+    cmd.bind_vertex_buffer(vb);
+    cmd.bind_index_buffer(ib, rhi::IndexFormat::U32);
+    cmd.draw_indirect_buffer(args, 0, 2);
+    cmd.end_pass();
+    f.device->submit(cmd);
+    Array<u8> px;
+    px.resize(64 * 64 * 4);
+    MCE_REQUIRE_OR_RETURN(f.device->read_pixels(rt, rhi::Rect2D{0, 0, 64, 64}, px.span()).has_value());
+    f.device->end_frame();
+    CHECK(f.device->last_frame_stats().indirect_draws == 1);
+    // Rows are top first: the upper-left half is the drawn triangle, the lower-right one was culled.
+    CHECK(pixel(px, 64, 8, 4).b == 255);
+    CHECK(pixel(px, 64, 8, 4).g == 0);
+    CHECK(pixel(px, 64, 56, 60).g == 255);
+    CHECK(pixel(px, 64, 56, 60).b == 0);
+    f.device->destroy_buffer(args);
+    f.device->destroy_buffer(vb);
+    f.device->destroy_buffer(ib);
+    f.device->destroy_texture(rt);
     CHECK(f.device->validation_error_count() == 0);
 }
 

@@ -3,13 +3,20 @@
 
 #include <imgui.h>
 
+#include <cfloat>
 #include <cstdio>
 #include <cstring>
 
 #include "imgui_draw_ctx.h"
+#include "imgui_platform.h"
+#include "mce/cook/fs.h"
 #include "mce/ecs/transform.h"
 #include "mce/editor/asset_browser.h"
+#include "mce/editor/console_model.h"
 #include "mce/editor/editor_shell.h"
+#include "mce/editor/hierarchy_filter.h"
+#include "mce/editor/select_all.h"
+#include "mce/log.h"
 #include "scene_panels.h"
 
 namespace mce::editor {
@@ -51,6 +58,20 @@ public:
         ImGui::Text("%.*s%s", static_cast<int>(scene_name.size()), scene_name.data(), scene.dirty() ? " *" : "");
         ImGui::SameLine(right - ImGui::CalcTextSize("+ Entity").x - ImGui::GetStyle().FramePadding.x * 2);
         if (ImGui::SmallButton("+ Entity")) create(shell, -1);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::InputTextWithHint("##hfilter", "Filter by name", query_, sizeof query_);
+        filter_.rebuild(scene, query_);
+        if (filter_.active() && filter_.match_count() > 0) {
+            char label[48];
+            std::snprintf(label, sizeof label, "Select %zu match%s", filter_.match_count(),
+                          filter_.match_count() == 1 ? "" : "es");
+            if (ImGui::SmallButton(label)) {  // the hits become the selection (first one the anchor)
+                const Array<EntityId> hits = select_matching(scene, query_);
+                scene.selection().clear();
+                scene.selection().set(hits[0]);
+                for (usize i = 1; i < hits.size(); ++i) scene.selection().toggle(hits[i]);
+            }
+        }
         ImGui::Separator();
 
         if (ImGui::BeginChild("##entities")) {
@@ -109,6 +130,8 @@ public:
     }
 
 private:
+    HierarchyFilter filter_;
+    char query_[64] = {};
     struct Drop {
         EntityId id = kNoEntity;              // the dragged entity
         EntityId parent = kNoEntity;          // its new parent
@@ -121,6 +144,7 @@ private:
         const DocEntity* ep = scene.doc().find(id);
         if (!ep || depth > scene.doc().size()) return;  // a ChildOf cycle draws once around
         const DocEntity& e = *ep;
+        if (!filter_.visible(scene.doc(), id)) return;  // the Hierarchy filter hides it
         Array<EntityId> kids;
         scene.children_of(id, kids);
         ImGui::PushID(static_cast<int>(e.id));
@@ -135,7 +159,11 @@ private:
                                        ImGuiTreeNodeFlags_DefaultOpen;
             if (kids.empty()) flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
             if (selected) flags |= ImGuiTreeNodeFlags_Selected;
+            if (filter_.active()) ImGui::SetNextItemOpen(true);  // the hits show without opening the tree
+            const bool hit = filter_.is_match(scene.doc(), e.id);
+            if (hit) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_PlotHistogram));
             const bool expanded = ImGui::TreeNodeEx("##node", flags, "%s", label);
+            if (hit) ImGui::PopStyleColor();
             if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen()) {
                 const ImGuiIO& io = ImGui::GetIO();
                 if (io.KeyShift) scene.select_range(e.id, io.KeyCtrl);
@@ -169,6 +197,8 @@ private:
                 ImGui::Separator();
                 if (ImGui::MenuItem("Create Child")) create(shell, scene.doc().index_of(e.id) + 1, e.id);
                 if (ImGui::MenuItem("Create Entity Below")) create(shell, scene.doc().index_of(e.id) + 1);
+                ImGui::Separator();
+                if (ImGui::MenuItem("Save as Prefab", nullptr, false, shell.session().project().is_open())) save_as_prefab(shell, e.id);
                 ImGui::EndPopup();
             }
             if (expanded && !kids.empty()) {
@@ -177,6 +207,29 @@ private:
             }
         }
         ImGui::PopID();
+    }
+
+    // prefabs/<entity name>.mcprefab (a free name: _2, _3, ... when taken); the subtree becomes an
+    // instance of it (EditorSession::create_prefab_from).
+    static void save_as_prefab(EditorShell& shell, EntityId id) {
+        EditorSession& session = shell.session();
+        cook::String stem;
+        for (char ch : session.scene().doc().find(id)->name.view())
+            stem += (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' ? ch : '_';
+        if (stem.empty()) stem = "prefab";
+        cook::String rel;
+        for (u32 n = 1; n < 1000; ++n) {
+            rel = "prefabs/";
+            rel += stem.view();
+            if (n > 1) cook::appendf(rel, "_%u", n);
+            rel += ".mcprefab";
+            if (!cook::fs::exists(session.project().asset_path(rel.view()).view())) break;
+        }
+        if (Result<asset::Guid> r = session.create_prefab_from(id, rel.view()); !r) {
+            FixedString<512> msg;
+            format_error(r.error(), msg);
+            MCE_LOG_ERROR("editor: save as prefab failed: {}", msg.view());
+        }
     }
 
     void create(EditorShell& shell, i32 at, EntityId parent = kNoEntity) {
@@ -314,9 +367,9 @@ public:
         ImGui::Separator();
         if (ImGui::BeginChild("##diags", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar)) {
             u32 shown = 0;
-            shown += list(project.scan_diags(), "catalog");
-            shown += list(shell.session().scene_diags(), "scene");
-            shown += list(r.diags, "cook");
+            shown += list(shell, project.scan_diags(), "catalog");
+            shown += list(shell, shell.session().scene_diags(), "scene");
+            shown += list(shell, r.diags, "cook");
             for (const cook::AssetReport& a : r.assets) {
                 if (a.status != cook::AssetStatus::Failed && a.status != cook::AssetStatus::Blocked) continue;
                 ImGui::TextColored(ImVec4(1, 0.7f, 0.4f, 1), "%s %s (previous output keeps serving)",
@@ -329,7 +382,7 @@ public:
     }
 
 private:
-    static u32 list(const cook::DiagList& diags, const char* source) {
+    static u32 list(EditorShell& shell, const cook::DiagList& diags, const char* source) {
         u32 n = 0;
         for (const cook::Diagnostic& d : diags.all()) {
             cook::String line;
@@ -339,6 +392,14 @@ private:
             ImGui::TextColored(err ? ImVec4(1, 0.45f, 0.4f, 1) : ImVec4(1, 0.8f, 0.4f, 1), "[%s] %s", source, line.c_str());
             if (ImGui::BeginPopupContextItem("##copy")) {
                 if (ImGui::MenuItem("Copy")) ImGui::SetClipboardText(line.c_str());
+                ScriptLocation where;
+                if (find_script_location(line.view(), where) && shell.session().project().is_open() &&
+                    ImGui::MenuItem("Open script")) {
+                    StringView rel = where.path;
+                    if (rel.starts_with("assets/")) rel = rel.substr(7);
+                    const auto abs = shell.session().project().asset_path(rel);
+                    if (!open_file_externally(abs.c_str())) MCE_LOG_WARN("cook panel: no application opens {}", abs.c_str());
+                }
                 ImGui::EndPopup();
             }
             ImGui::PopID();

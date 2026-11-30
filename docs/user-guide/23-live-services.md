@@ -14,10 +14,11 @@ Built so far (the vendor-neutral parts of M-LIVEOPS):
 - **remote config** (M-LIVEOPS step 3): values the game reads by key, cooked defaults plus newer
   values fetched in the background (23.5);
 - **game services** (M-LIVEOPS step 2): achievements, leaderboards and cloud saves through one API,
-  with a local stand-in for Game Center and Play Games (23.6).
+  on Game Center and Play Games, with a local stand-in for both (23.6).
 
-The vendor side (the SDK that receives reports and events on the phones) is the next part of
-the step. Until it lands, the `local` provider below writes everything to files.
+The vendor is **Firebase**: Crashlytics catches native crashes on the phones, Analytics receives
+the events and Remote Config serves remote config (23.7). It is stamped into a phone build only when the project hands `ship` its Firebase
+config; elsewhere the `local` provider below writes everything to files.
 
 ## 23.1 Turn it on
 
@@ -38,7 +39,7 @@ device. To try it on any game: `-liveops 1 -liveops.provider local`. That writes
 | Flag | Values | Default |
 |---|---|---|
 | `-liveops` | `1`: on even when the host does not turn it on | `0` |
-| `-liveops.provider` | empty: the host's; `local`: the files above; `none`: neither | empty |
+| `-liveops.provider` | empty: the host's, else Firebase where the build has it; `firebase`; `local`: the files above; `none`: neither | empty |
 | `-liveops.consent` | `auto`, `granted`, `denied` (23.2) | `auto` |
 
 ## 23.2 Consent
@@ -131,14 +132,23 @@ if (rc.get<bool>("winter_event", false)) { /* ... */ }
 since launch. Replays record the values in force and every apply with its tick, so they hash the same.
 
 **Fetching** happens at launch and when the game calls `fetch()`. The host picks the fetcher with
-`desc.config_fetcher` (`mce/liveops/remote_config.h IConfigFetcher`). A fetcher that talks to a
-server waits for consent (23.2). The static-file fetcher reads a cooked pack holding a `.mcconfig`.
+`desc.config_fetcher` (`mce/liveops/remote_config.h IConfigFetcher`); with no host fetcher and no
+`-remote_config.file`, a phone build with Firebase (23.7) fetches from **Firebase Remote Config**. A
+fetcher that talks to a server waits for consent (23.2).
+
+**Firebase Remote Config.** Add a parameter in the Firebase console for each key you want to change,
+with the same key as the `.mcconfig`. The console stores every value as text; the player reads it as
+the type of its default: a whole number for an int, a number for a float, `true`/`false` (or `1`/`0`,
+`yes`/`no`, `on`/`off`) for a bool, any text for a string. A parameter the defaults do not have, or
+whose text does not read as its type, is skipped with a warning in the log, and the rest still
+apply. Firebase caches fetches for 12 hours by default, so a change in the console reaches a player
+at their next launch after that. The static-file fetcher reads a cooked pack holding a `.mcconfig`.
 Try it with `-liveops 1 -remote_config.file <pack> -remote_config.dump 1`; the dump prints every
 value at start and after each apply. A failed fetch keeps the values in force.
 
 | Flag | Values | Default |
 |---|---|---|
-| `-remote_config.file` | a cooked pack (or `cooked/` folder) holding a `.mcconfig` | empty: the host's fetcher |
+| `-remote_config.file` | a cooked pack (or `cooked/` folder) holding a `.mcconfig` | empty: the host's fetcher, else Firebase |
 | `-remote_config.dump` | `1`: print the values in force | `0` |
 
 `-liveops.provider none` turns the fetcher off too.
@@ -146,7 +156,7 @@ value at start and after each apply. A failed fetch keeps the values in force.
 ## 23.6 Game services
 
 Achievements, leaderboards and cloud saves through one API. Game Center and iCloud on iOS, Play Games
-Services on Android, and a local folder on desktop and in CI. List them in one `.mcservices` file in
+Services on Android, Steam on desktop while it runs (23.10), and a local folder on desktop and in CI. List them in one `.mcservices` file in
 the project's assets:
 
 ```json
@@ -157,7 +167,8 @@ the project's assets:
   "cloud_saves": [ "progress" ] }
 ```
 
-Game code names everything by `id`. The store ids stay in this file. `steps` greater than 1 makes an
+Game code names everything by `id`. The store ids stay in this file. An entry's `steam` is its
+Steamworks API name when that differs from `id`; Steam uses `id` otherwise. `steps` greater than 1 makes an
 achievement incremental. A leaderboard's `order` is `higher_is_better` (the default) or
 `lower_is_better`, for times. `cloud_saves` lists the saves (`save::write` names) that may sync.
 
@@ -206,7 +217,79 @@ and scores go to `game_services.jsonl` in it, and cloud saves to `cloud/<name>.b
 | `-game_services.offline` | `1`: sign-in and every call fail | `0` |
 | `-game_services_test` | `"tick:action[:id[:value]] ..."` with `sign_in`, `unlock`, `progress`, `score`, `write`, `cloud_save`, `cloud_load`, `keep_local`, `keep_cloud`; prints every event | empty |
 
-## 23.7 Store declarations
+**On the phones** the provider is the platform's own, when the host brings none and the build has it:
+Game Center on iOS, Play Games Services v2 on Android. Achievements and leaderboards go out under the
+catalog's `"ios"` or `"android"` ids; one without an id for the platform at hand stays in the outbox
+(the log says which). An incremental achievement reports its steps (Game Center gets a percentage, Play
+Games the step count; give it the same number of steps in the Play Console). Cloud saves are Game
+Center saved games and Play Games snapshots, named as in `"cloud_saves"`. The engine keeps the version
+inside the saved data, so a second device saving over an older version gets a conflict as on the
+local stand-in. A saved game under the same name that this engine did not write (an older build's) is
+left untouched, and cloud calls on it fail. `-liveops.provider local` or `none` still overrides the
+platform.
+
+- **iOS:** build with `-DMCE_GAMEKIT=ON`. Turn on Game Center (and iCloud, for saved games) for the
+  App ID; the provisioning profile carries both capabilities. Add the achievements and leaderboards
+  in App Store Connect with the ids in `"ios"`.
+- **Android:** in the Play Console, set up Play Games Services, add the achievements and
+  leaderboards (their ids go in `"android"`), and turn on Saved Games for cloud saves. Ship with
+  `MCE_PLAY_GAMES_APP_ID=<the project id> python3 scripts/ship.py <game> --target android`. The game
+  gets Play Games Services v2 and its project id in the manifest. Without the variable, a game with a
+  `.mcservices` keeps its game services on the device, and `ship` says so.
+
+## 23.7 The demo and vendor setup
+
+`samples/liveops_demo` is every service in one headless game: a level runner that unlocks
+`first_win`, progresses `win_5`, posts each level's time to `best_time`, sends a `level_end` event,
+writes its `progress` save after every win and uploads it. Its assets are a `.mcservices` catalog
+and a `.mcconfig` with `level_ticks` (how long a level lasts). Nothing in it needs an account:
+
+```sh
+sample_liveops_demo -save_dir A -platform_dir P              # wins reach the "platform" folder P
+sample_liveops_demo -save_dir B -platform_dir P -restore 1   # a reinstall: progress comes back from P
+sample_liveops_demo -save_dir A -server server.mce           # fetches level_ticks; the next launch uses it
+sample_liveops_demo -save_dir A -offline 1                   # airplane mode: the cached value
+sample_liveops_demo -save_dir C -consent denied              # no analytics event is written
+sample_liveops_demo -record run.rec / -replay run.rec        # the same hash, no provider
+```
+
+Its ctest (`sample_liveops_demo_flows`) checks each of those, and `local_ci.sh` checks its hash
+across runs and Debug/Release.
+
+**Setting up Firebase.** The SDKs live in the platform layer (`mce/platform/firebase.h`); game code
+does not change. Nothing of Firebase is in the repository: the project's config files come from the
+Firebase console and reach `ship` through the environment.
+
+1. In the Firebase console, add an Android app (package `org.meshcontrol.<target>`, or your own) and
+   an iOS app (the bundle id), and download `google-services.json` and `GoogleService-Info.plist`.
+   Keep them outside the repository (a secrets folder, or the CI's secret store).
+2. Android: `MCE_FIREBASE_ANDROID_CONFIG=/secrets/google-services.json python3 scripts/ship.py <game>
+   --target android`. The build gets Crashlytics NDK, Analytics and Remote Config, the Google services and
+   Crashlytics Gradle plugins, and uploads the library's symbols to Crashlytics.
+3. iOS: unzip Firebase's iOS distribution (`Firebase.zip`) and build with `-DMCE_FIREBASE=ON
+   -DMCE_FIREBASE_SDK_DIR=<that folder>`, then ship with `MCE_FIREBASE_IOS_CONFIG=/secrets/
+   GoogleService-Info.plist` (and `MCE_FIREBASE_SDK_DIR`, so the dSYM is uploaded with Crashlytics'
+   `upload-symbols`).
+4. Both SDKs start with collection **off**. The player turns it on when consent is Granted (23.2),
+   keeps crash reports on the device while it is Unknown, and deletes them when it is Denied.
+
+The engine's own crash handler still writes its `.crash` report and then hands the crash on to
+Crashlytics' handler. With Firebase on, those reports stay on the device for your own support
+requests; Crashlytics is what sends.
+
+Two rules hold for every vendor:
+
+- **Keys come from the environment, never from the repository.** A vendor's DSN, API key or config
+  project id is read at build or ship time from an environment variable or the CI's secret store
+  and stamped into the build; the project's files name the variable, not the value. An app id that
+  the store shows publicly (an AdMob app id, a Play Games project number) may live in the project's
+  assets, like the `.mcstore`'s `"admob"` object; anything that grants access to the vendor's
+  dashboard or upload API may not.
+- **Test accounts first.** Game Center sandbox players and Play Games testers see unpublished
+  achievements and leaderboards; a release build talks to the live ones. Check a build against the
+  test accounts before submitting it.
+
+## 23.8 Store declarations
 
 Turning on a vendor changes what you declare (chapter 22.8 lists where):
 
@@ -219,11 +302,24 @@ Turning on a vendor changes what you declare (chapter 22.8 lists where):
 
 With the `local` provider nothing leaves the device and there is nothing to declare.
 
-## 23.8 Known gaps
+## 23.9 Known gaps
 
-- No vendor yet: the SDK side on iOS and Android, symbol upload from `ship`, and the vendor's own
-  privacy manifest entries are the next part of M-LIVEOPS step 1.
-- Remote config has no server fetcher yet: a vendor's config service (or an HTTP download of a
-  cooked pack) comes with the vendor choice. The static-file fetcher and the cache work today.
-- Game services have no native provider yet: Game Center / iCloud and Play Games Services v2 need a
-  Mac, devices and test accounts. The API, the outbox, cloud versions and the local fake work today.
+- Firebase has not been run on a device yet: the Android and iOS sides are built and stamped, and
+  the forced-crash check (a crash on the Simulator and the emulator shown symbolicated in the
+  Crashlytics console after relaunch) needs a Mac, a Firebase project and its config files.
+- Firebase Remote Config has not been fetched on a device yet either: the fetcher is built and its
+  text-to-type rules run in CI, and the check (a console value applied after relaunch on the
+  Simulator and the emulator) needs the same Mac, project and config files.
+- Game Center and Play Games have not been run on a device yet: the providers are built and stamped,
+  and their engine side (store ids, cloud versions, foreign saves) runs in CI against a fake platform.
+  The check (sign-in, an achievement, a score and a cloud restore on test accounts) needs a Mac,
+  devices and test accounts.
+- The demo's device half (a forced crash shown symbolicated after relaunch on the Simulator and the
+  emulator, achievements and a cloud restore on test accounts) waits on the vendor and the native
+  providers; `samples/liveops_demo` covers the rest in CI.
+
+## 23.10 Steam
+
+Steam has its own chapter: [26. Steam](26-steam.md). While Steam runs and no `liveops.provider` is
+named, Steam is the game services backend, so this chapter's `unlock`, `add_progress`, `submit_score` and
+cloud saves reach Steam achievements, leaderboards and Steam Cloud (26.3).

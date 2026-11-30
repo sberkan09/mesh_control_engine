@@ -1,6 +1,6 @@
 # The installable engine (the SDK): `cmake --install <build> --prefix <dir>` lays out
 #
-#   bin/        mce_player, mce_editor, mce_mcp, mce_cook, mce_devhost and the `mce` command
+#   bin/        mce_player, mce_editor, mce_mcp, mce_scene_diff, mce_scene_lint, mce_scene_stats, mce_scene_find, mce_scene_fmt, mce_cook, mce_devhost and the `mce` command
 #   lib/        libmce_engine (the umbrella every tool and game module shares),
 #               libmce_player_runtime (what a project's host links), libmce_net (the opt-in
 #               networking module, when built with MCE_WITH_NET), libmce_kit_novel (the opt-in
@@ -11,7 +11,7 @@
 #   lib/cmake/MCE/   MCEConfig.cmake (find_package(MCE)): imported targets mce::mce_engine,
 #               mce::mce_player_runtime, mce::mce_module_api, the tool paths, and the same
 #               MceTarget / MceProject / MceShip helpers the engine tree uses
-#   share/mce/  the project templates (project, novel), new_project.py, story_compile.py, VERSION and examples/Kindle, examples/Undelivered, examples/Room3D (projects/)
+#   share/mce/  the project templates (project, novel, script), new_project.py, story_compile.py, VERSION and examples/Kindle, examples/Undelivered, examples/Room3D (projects/)
 #   share/doc/mce/   the user guide, the engine and architecture pages, ARCHITECTURE.md, REQUIREMENTS.md
 #
 # A project made from the template builds against it with find_package(MCE) (its CMakeLists.txt),
@@ -25,7 +25,7 @@ endif()
 include(GNUInstallDirs)
 
 set(_mce_sdk_tools mce_player mce_cook)
-foreach(t mce_editor mce_mcp mce_devhost)
+foreach(t mce_editor mce_mcp mce_scene_diff mce_scene_lint mce_scene_stats mce_scene_find mce_scene_fmt mce_devhost)
     if(TARGET ${t})
         list(APPEND _mce_sdk_tools ${t})
     endif()
@@ -41,6 +41,18 @@ if(TARGET mce_net)
     set(MCE_SDK_NET_FILE "$<TARGET_FILE_NAME:mce_net>")
 else()
     set(MCE_SDK_NET_FILE "")
+endif()
+# Scene scripts (M-SCRIPT): the player runtime links the bytecode runner and Luau's VM (never its
+# compiler), so a project host built against the SDK runs ScriptSystems like mce_player.
+if(TARGET mce_script)
+    install(TARGETS mce_script Luau.VM ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+    set(MCE_SDK_SCRIPT_FILE "$<TARGET_FILE_NAME:mce_script>")
+    set(MCE_SDK_LUAU_VM_FILE "$<TARGET_FILE_NAME:Luau.VM>")
+    set(MCE_SDK_RUNTIME_LINKS "mce::mce_script;mce::mce_engine")
+else()
+    set(MCE_SDK_SCRIPT_FILE "")
+    set(MCE_SDK_LUAU_VM_FILE "")
+    set(MCE_SDK_RUNTIME_LINKS "mce::mce_engine")
 endif()
 # The opt-in visual-novel kit (M-NOVEL), the same way.
 install(TARGETS mce_kit_novel mce_kit_novel_ui ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
@@ -78,13 +90,20 @@ install(FILES "${PROJECT_BINARY_DIR}/sdk/MCEConfig.cmake" "${PROJECT_BINARY_DIR}
         DESTINATION ${_mce_cmake_dir})
 
 # The project template, its generator and the mce command.
-install(DIRECTORY "${PROJECT_SOURCE_DIR}/templates/project" "${PROJECT_SOURCE_DIR}/templates/novel"
+install(DIRECTORY "${PROJECT_SOURCE_DIR}/templates/project" "${PROJECT_SOURCE_DIR}/templates/novel" "${PROJECT_SOURCE_DIR}/templates/script"
         DESTINATION ${CMAKE_INSTALL_DATADIR}/mce/templates)
 install(PROGRAMS "${PROJECT_SOURCE_DIR}/scripts/new_project.py" "${PROJECT_SOURCE_DIR}/tools/story/story_compile.py"
         DESTINATION ${CMAKE_INSTALL_DATADIR}/mce/scripts)
 file(WRITE "${PROJECT_BINARY_DIR}/sdk/VERSION" "${PROJECT_VERSION}\n${MCE_ENGINE_DESCRIBE}\n")
 install(FILES "${PROJECT_BINARY_DIR}/sdk/VERSION" DESTINATION ${CMAKE_INSTALL_DATADIR}/mce)
 install(PROGRAMS "${PROJECT_SOURCE_DIR}/tools/mce_cli/mce.py" DESTINATION ${CMAKE_INSTALL_BINDIR} RENAME mce)
+install(FILES "${PROJECT_SOURCE_DIR}/tools/mce_cli/mce_steam.py" DESTINATION ${CMAKE_INSTALL_BINDIR})  # mce ship --steam
+install(FILES "${PROJECT_SOURCE_DIR}/tools/mce_cli/mce_import.py" DESTINATION ${CMAKE_INSTALL_BINDIR})  # mce import
+install(FILES "${PROJECT_SOURCE_DIR}/tools/mce_cli/mce_import_skel.py" DESTINATION ${CMAKE_INSTALL_BINDIR})  # mce import spine|dragonbones
+install(FILES "${PROJECT_SOURCE_DIR}/tools/mce_cli/mce_import_3d.py" DESTINATION ${CMAKE_INSTALL_BINDIR})  # mce import gltf|fbx (lights and cameras)
+install(FILES "${PROJECT_SOURCE_DIR}/tools/mce_cli/mce_content.py" DESTINATION ${CMAKE_INSTALL_BINDIR})  # mce content
+install(FILES "${PROJECT_SOURCE_DIR}/tools/mce_cli/mce_retarget.py" DESTINATION ${CMAKE_INSTALL_BINDIR})  # mce retarget
+install(DIRECTORY "${PROJECT_SOURCE_DIR}/content/" DESTINATION ${CMAKE_INSTALL_DATADIR}/mce/content)  # the content ledger
 install(PROGRAMS "${PROJECT_SOURCE_DIR}/install.sh" DESTINATION ${CMAKE_INSTALL_DATADIR}/mce)  # mce update (release installs)
 
 # The example projects (`mce example <Name>` copies one out): sources and content, no build outputs.
@@ -94,6 +113,16 @@ foreach(_mce_example Kindle Undelivered Room3D)
             PATTERN "cooked" EXCLUDE PATTERN "build" EXCLUDE PATTERN "dist" EXCLUDE
             PATTERN "assets.mce" EXCLUDE PATTERN "__pycache__" EXCLUDE)
 endforeach()
+
+# The worked samples, as source to read (the MCP server serves them as mce://docs/samples/...):
+# code, scenes and content, no build outputs. They build inside the engine tree, not from the SDK.
+install(DIRECTORY "${PROJECT_SOURCE_DIR}/samples/" DESTINATION ${CMAKE_INSTALL_DATADIR}/mce/samples
+        PATTERN "cooked" EXCLUDE PATTERN "build" EXCLUDE PATTERN "dist" EXCLUDE
+        PATTERN "assets.mce" EXCLUDE PATTERN "__pycache__" EXCLUDE)
+
+# The content library (library_search / library_add): library.json and its own files. Its entries
+# name files under share/mce/samples and share/mce/examples, installed above.
+install(DIRECTORY "${PROJECT_SOURCE_DIR}/library/" DESTINATION ${CMAKE_INSTALL_DATADIR}/mce/library)
 
 # The documentation a project author reads (docs/user-guide/README.md is its table of contents).
 set(_mce_doc_dir "${CMAKE_INSTALL_DATADIR}/doc/mce")

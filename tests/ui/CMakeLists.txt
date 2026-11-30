@@ -1,4 +1,4 @@
-mce_add_test(test_ui SOURCES test_ui.cpp DEPS mce::mce_ui)
+mce_add_test(test_ui SOURCES test_ui.cpp test_options_panel.cpp test_subtitles.cpp test_access.cpp test_minimap.cpp DEPS mce::mce_ui)
 mce_add_test(test_ui_layout SOURCES test_ui_layout.cpp DEPS mce::mce_ui)
 
 # The menu through the real 2D path (GL 4.5; CI: Xvfb + llvmpipe). Always builds; registers with MCE_GPU_TESTS.
@@ -19,3 +19,4 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET mce_engine AND TARGET mce_playe
              COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} "-DFILES=$<TARGET_FILE:mce_engine>;$<TARGET_FILE:mce_player>"
                      -DPATTERN=ImGui -P ${PROJECT_SOURCE_DIR}/cmake/ScanSymbols.cmake)
 endif()
+mce_add_test(test_ui_screen_link SOURCES test_ui_screen_link.cpp DEPS mce::mce_ui)

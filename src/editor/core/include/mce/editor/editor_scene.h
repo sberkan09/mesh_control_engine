@@ -105,7 +105,8 @@ public:
     bool move_entity(EntityId id, usize index);
     bool add_component(EntityId id, const refl::TypeRecord& type);
     bool remove_component(EntityId id, const refl::TypeRecord& type);
-    // Replaces the whole component value (inspector / gizmo commit). No-op when unchanged.
+    // Replaces the whole component value (inspector / gizmo commit). No-op when unchanged. On a
+    // prefab instance that inherits `type` without overriding it, adds the override.
     bool set_component(EntityId id, const refl::TypeRecord& type, const void* value);
     // ---- prefab overrides (FR-EDT-080) ----
     // An instance's component overrides the prefab root field by field: set_component marks the
@@ -128,6 +129,14 @@ public:
     void set_prefab_apply(PrefabApplyFn fn, void* user) {
         apply_fn_ = fn;
         apply_user_ = user;
+    }
+    // Called after set_component changes a component, with its value before and after (the
+    // timeline's record mode keys the edit). The observer may edit the scene itself; its own
+    // set_component calls reach it again.
+    using EditObserverFn = void (*)(void* user, EditorScene& scene, EntityId id, const refl::TypeRecord& type, const void* before, const void* after);
+    void set_edit_observer(EditObserverFn fn, void* user) {
+        observer_fn_ = fn;
+        observer_user_ = user;
     }
 
     // ---- clipboard (FR-EDT-030 copy/paste) ----
@@ -240,6 +249,8 @@ private:
     Array<PrefabBase> bases_;  // one per mounted instance, rebuilt with the ghosts
     PrefabApplyFn apply_fn_ = nullptr;
     void* apply_user_ = nullptr;
+    EditObserverFn observer_fn_ = nullptr;
+    void* observer_user_ = nullptr;
 
     SceneDocument doc_;
     mem::UniquePtr<World> world_;

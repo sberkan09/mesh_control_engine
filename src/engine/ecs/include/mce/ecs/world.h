@@ -149,8 +149,13 @@ public:
     virtual void swap() = 0;
     virtual usize back_size() const = 0;
     virtual usize front_size() const = 0;
+    // Type-erased access (scripts, by reflection): one event of elem_size bytes in, and the
+    // readable events as front_size() records of elem_size bytes each.
+    virtual void push_raw(const void* ev) = 0;
+    virtual const void* front_data() const = 0;
 
     StringView name;
+    u32 elem_size = 0;
     Phase producer_phase = Phase::FixedUpdate_Pre;
     u64 total_pushed = 0;
     SmallVector<u16, 4> producers;  // system indices that pushed
@@ -172,6 +177,12 @@ public:
     }
     usize back_size() const override { return back_.size(); }
     usize front_size() const override { return front_.size(); }
+    void push_raw(const void* ev) override {
+        T v;
+        std::memcpy(&v, ev, sizeof(T));
+        push(v);
+    }
+    const void* front_data() const override { return front_.data(); }
 
 private:
     Array<T> front_;
@@ -203,6 +214,11 @@ public:
     void remove(Entity e);
     template <class T>
     void set(Entity e, const T& value);
+    // Type-erased set (component known by id): copies component(c).size bytes from `value` at
+    // record time; adds the component when missing. Replication of reflected fields uses it.
+    void set_raw(Entity e, ecs::ComponentId c, const void* value);
+    // Type-erased remove (component known by id).
+    void remove_raw(Entity e, ecs::ComponentId c) { record(Op::Remove, e, c, 0); }
 
     u32 pending() const { return count_; }
     bool empty() const { return count_ == 0; }
@@ -375,6 +391,13 @@ public:
     // Runs for every entity about to be destroyed, before its component on_remove hooks and before
     // its row goes (the hierarchy uses it to destroy children first). May destroy other entities.
     void add_destroy_hook(HookFn fn) { destroy_hooks_.push_back(fn); }
+    // Runs from clamp_change_ticks for state that keeps change ticks of its own (the hierarchy's
+    // last propagation runs): the hook ages each one with clamp_tick, like the systems' last runs.
+    using TickClampFn = void (*)(World& w);
+    void add_tick_clamp_hook(TickClampFn fn) { tick_clamp_hooks_.push_back(fn); }
+    void clamp_tick(u32& tick) const {
+        if (u32(change_tick_ - tick) > ecs::detail::kMaxChangeAge) tick = change_tick_ - ecs::detail::kMaxChangeAge;
+    }
     // The registered component whose mce_refl type name hashes to `refl_id`, or kInvalidComponent.
     ecs::ComponentId find_component_by_refl(u64 refl_id) const;
 
@@ -385,6 +408,9 @@ public:
     // Places a reserved handle (reserve_entity) with type-erased components now; outside phases.
     void spawn_raw(Entity reserved, Span<const ecs::RawComponent> components);
     void destroy(Entity e);
+    // Destroys every entity (hooks run as for destroy); resources and systems stay. A scene change
+    // (scene::apply_change) starts from here.
+    void destroy_all();
     bool alive(Entity e) const;
     template <class T>
     bool has(Entity e) const;
@@ -444,6 +470,25 @@ public:
     // Registration order within a phase IS execution order. `after` (optional) names a system
     // that must already be registered in the same phase — asserted, never reordered.
     void add_system(Phase phase, const char* name, SystemFn fn, const char* after = nullptr);
+    // Registers `name` ahead of every system already in `phase`: for a system installed late that
+    // must still run before the rest (the hierarchy's early propagation, installed at scene load).
+    // The systems already there keep their order among themselves, so no `after` given to them is
+    // broken; several "first" systems run newest first. `name` must not be in `phase` yet.
+    void add_system_first(Phase phase, const char* name, SystemFn fn);
+    // Held ticks (a pause screen, M-UI-DATA demo): while held, the fixed phases run only the
+    // systems marked run_when_held (the one that releases the hold, say); the tick index,
+    // commands and events still advance, Startup and the render phases are unaffected. The hold
+    // is sim state set by a system (kit::UiFlow), so a replay holds on the same ticks.
+    // A cutscene hold (kit::Cutscene, M-CINEMA) is the lighter one: gameplay stops, but the systems
+    // marked run_during_cutscenes (timelines, animators, cameras, audio, transforms) play on. A
+    // pause hold on top of it stops those too.
+    void set_held(bool held) { held_ = held; }
+    bool held() const { return held_ || cutscene_held_; }  // either hold
+    bool paused() const { return held_; }                    // the pause hold alone
+    void set_cutscene_held(bool held) { cutscene_held_ = held; }
+    bool cutscene_held() const { return cutscene_held_; }
+    void run_when_held(Phase phase, const char* name);  // a system registered earlier in `phase`
+    void run_during_cutscenes(Phase phase, const char* name);  // likewise; runs through cutscene holds only
     Span<const char* const> system_names(Phase phase) const;
     // Per-system wall time (editor perf dashboards). Off by default: the hot path reads no clock.
     // Turning it on resets the totals. Timings are listed in phase, then execution, order.
@@ -457,6 +502,8 @@ public:
     void run_phase(Phase phase, Frame& frame);
     // Startup phase (once) + the three fixed phases.
     void tick(f64 dt, u64 tick_index, f32 time_scale = 1.0f);
+    // The next tick runs the Startup phase again (after a scene change: Startup is per scene).
+    void rerun_startup() { started_ = false; }
     void render(f32 alpha);
     // Applies pending commands and swaps the given phase's event queues.
     void sync(Phase phase);
@@ -470,6 +517,13 @@ public:
     void register_event(Phase producer_phase);
     template <class T>
     ecs::detail::EventQueue<T>* event_queue();
+    // The queue of the event type whose kTypeHash is `type_hash` (refl::TypeRecord::type_hash);
+    // null when unregistered. Type-erased pushes and reads go through push_raw / front_data, after
+    // note_event_access like EventAccess does.
+    ecs::detail::EventQueueBase* event_queue_raw(u64 type_hash) {
+        auto* slot = events_.find(type_hash);
+        return slot ? slot->get() : nullptr;
+    }
     void event_registry(Array<EventInfo>& out) const;
 
     // ---- resources (singletons; not entities) ---------------------------------
@@ -517,6 +571,8 @@ private:
         f64 last_ms = 0.0;  // profiling only
         f64 total_ms = 0.0;
         u64 runs = 0;
+        bool when_held = false;      // runs on held ticks too (run_when_held)
+        bool when_cutscene = false;  // runs through cutscene holds (run_during_cutscenes)
     };
     struct Resource {
         void* ptr = nullptr;
@@ -560,6 +616,7 @@ private:
     u16 current_slot_ = 0;       // index into systems_[current_phase_]
 
     Array<HookFn> destroy_hooks_;
+    Array<TickClampFn> tick_clamp_hooks_;
     u32 change_tick_ = 1;        // 0 is reserved for "never"
     u32 stamp_tick_ = 0;         // write tick while stamping_ (system run / sync)
     bool stamping_ = false;
@@ -575,6 +632,8 @@ private:
     bool in_phase_ = false;
     bool started_ = false;
     bool profiling_ = false;
+    bool held_ = false;
+    bool cutscene_held_ = false;
     u64 tick_ = 0;
 };
 
@@ -681,6 +740,7 @@ void World::register_event(Phase producer_phase) {
     if (!inserted) return;
     auto* q = mem::make<ecs::detail::EventQueue<T>>(alloc_, alloc_);
     q->name = type_name<T>();
+    q->elem_size = static_cast<u32>(sizeof(T));
     q->producer_phase = producer_phase;
     *slot = mem::UniquePtr<ecs::detail::EventQueueBase>(alloc_, q);
     events_by_phase_[static_cast<usize>(producer_phase)].push_back(q);

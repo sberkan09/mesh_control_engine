@@ -108,6 +108,14 @@ class StoryTest(unittest.TestCase):
         cmd = self.ops(c, "Command")[0]
         self.assertEqual((cmd["a"], cmd["b"], cmd["c"]), (0, 3, 4))
 
+    def test_the_text_font_reaches_the_program_as_a_pack_path(self):
+        # The stage draws the box with the font the pages were wrapped with, not the pack's first font
+        # (an ASCII font there lost the Turkish letters on phones).
+        story = {"a.story": "@label start\nMira: Hello.\n@end\n"}
+        manifest = MANIFEST.replace('"format"', '"text": {"font": "assets/fonts/Body.ttf"}, "format"')
+        self.assertEqual(self.compile(story, manifest).m.text_font, "fonts/Body.ttf")
+        self.assertIsNone(self.compile(story).m.text_font)
+
     def test_the_base_table_is_written_beside_the_game_rows(self):
         story = {"a.story": "@label start\nMira: Hello there.\nMira:\n  > \"Go\" -> x\n  > \"Stay\" -> x\n@label x\n@end\n"}
         c, en = self.localized(story, {"en.csv": "key,text\nmenu.play,Play\nstory.dead,Gone\n"})
@@ -115,6 +123,9 @@ class StoryTest(unittest.TestCase):
         self.assertEqual(rows["menu.play"], "Play")           # the game's own rows stay
         self.assertNotIn("story.dead", rows)                 # a story row the script dropped goes
         self.assertEqual(rows["story.name.mira"], "Mira")
+        self.assertEqual(rows["story.ending.done"], "Done")   # the titles the kit reads from the tables (SBA-59)
+        self.assertNotIn("story.title", rows)                # no "title": the folder's name is not translated
+        self.assertNotIn("story.extras", rows)               # no extras row: no key
         self.assertEqual(rows[sc.loc_key("Hello there.")], "Hello there.")
         self.assertEqual(rows[sc.loc_key("Go")], "Go")
         # --check fails while the table is stale, and passes once it is written

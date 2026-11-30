@@ -6,6 +6,7 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <random>
 
 #include "mce/ecs/transform.h"
 #include "mce/editor/orbit_camera.h"
@@ -150,6 +151,17 @@ TEST_CASE("orbit camera: wireframe segments project to viewport pixels, clipped 
     CHECK_FALSE(project_segment(view, Segment3D{{0, 0, 20}, {1, 0, 30}}, a, b));  // behind the eye
     CHECK(project_segment(view, Segment3D{{0, 0, 0}, {0, 0, 30}}, a, b));         // crosses the near plane
 
+    // pixel_ray inverts the projection: a point on the ray through a pixel projects back to it.
+    for (vec2 px : {vec2{400, 300}, vec2{10, 20}, vec2{790, 590}, vec2{123, 456}}) {
+        vec3 o, d;
+        pixel_ray(cam.camera(), {800, 600}, px, o, d);
+        CHECK(close(length(d), 1.0f, 1e-4f));
+        REQUIRE(project_segment(view, Segment3D{o + d * 5.0f, o + d * 9.0f}, a, b));
+        CHECK(close(a.x, px.x, 0.05f));
+        CHECK(close(a.y, px.y, 0.05f));
+        CHECK(close(b.x, px.x, 0.05f));
+    }
+
     EditorScene s;
     add_box(s, "Box", {0, 0}, {1, 1});
     Array<Segment3D> segs;
@@ -212,4 +224,87 @@ TEST_CASE("orbit camera: kit3d boxes collide and a 3D scene frames through its c
     CHECK(close(framed.eye().x, 0.0f, 1e-2f));
     CHECK(close(framed.eye().y, 2.0f, 1e-2f));
     CHECK(close(framed.eye().z, 9.0f, 1e-2f));
+}
+
+TEST_CASE(
+    "orbit camera: a camera-only crown the pivot sits in does not glue the camera to it, a building box still does") {
+    EditorScene s;
+    auto box = [](EditorScene& sc, const char* name, f32 half, u32 layer) {
+        const EntityId e = sc.create_entity(name);
+        sc.set(e, LocalTransform{});
+        sc.add_component(e, refl::type_of<kit::BoxCollider3D>());
+        kit::BoxCollider3D b = *sc.get<kit::BoxCollider3D>(e);
+        b.half = {half, half, half};
+        b.layer = layer;
+        sc.set(e, b);
+    };
+    box(s, "Crown", 2.0f, 15);
+    OrbitCamera cam;
+    cam.yaw = kPi;
+    cam.pitch = 0.0f;
+    cam.distance = 10.0f;
+    OrbitColliders colliders;
+    colliders.sync(s);
+    CHECK(colliders.body_count() == 1);
+    cam.resolve(colliders.world());
+    CHECK(cam.effective == doctest::Approx(10.0f));  // the crown is ignored: the boom is free
+
+    EditorScene s2;
+    box(s2, "Building", 2.0f, 0);
+    OrbitColliders walls;
+    walls.sync(s2);
+    OrbitCamera inside;
+    inside.yaw = kPi;
+    inside.pitch = 0.0f;
+    inside.distance = 10.0f;
+    CHECK(inside.resolve(walls.world()));
+    CHECK(inside.effective < 1.0f);  // a pivot inside an ordinary box keeps the old stuck-at-the-minimum behaviour
+}
+
+TEST_CASE("orbit camera fuzz: any drag, wheel and framing keeps the camera finite and within its limits") {
+    for (u32 seed = 1; seed <= 200; ++seed) {
+        CAPTURE(seed);
+        std::mt19937 rng(seed);
+        const auto rnd = [&](f32 range) { return (static_cast<f32>(rng() % 20001) / 10000.0f - 1.0f) * range; };
+        OrbitCamera cam;
+        cam.target = {rnd(100.0f), rnd(100.0f), rnd(100.0f)};
+        for (u32 step = 0; step < 40; ++step) {
+            CAPTURE(step);
+            const f32 range = rng() % 4 == 0 ? 1e6f : 300.0f;  // an occasional wild gesture
+            switch (rng() % 5) {
+                case 0:
+                    cam.orbit({rnd(range), rnd(range)});
+                    break;
+                case 1:
+                    cam.pan({rnd(range), rnd(range)},
+                            rhi::Extent2D{static_cast<u32>(rng() % 3 == 0 ? 0 : 1 + rng() % 2000),
+                                          static_cast<u32>(rng() % 3 == 0 ? 0 : 1 + rng() % 2000)});
+                    break;
+                case 2:
+                    cam.dolly(rnd(range));
+                    break;
+                case 3: {
+                    const f32 e = rng() % 4 == 0 ? 1e7f : 50.0f;
+                    const vec3 a{rnd(e), rnd(e), rnd(e)}, b{rnd(e), rnd(e), rnd(e)};
+                    cam.frame(aabb3{min(a, b), max(a, b)});
+                    break;
+                }
+                default:
+                    cam.unresolved();
+                    break;
+            }
+            CHECK(std::isfinite(cam.target.x));
+            CHECK(std::isfinite(cam.target.y));
+            CHECK(std::isfinite(cam.target.z));
+            CHECK(std::isfinite(cam.yaw));
+            CHECK(std::fabs(cam.pitch) <= 1.5534f);
+            CHECK(cam.distance >= cam.min_distance);
+            CHECK(cam.distance <= cam.max_distance);
+            CHECK(cam.effective <= cam.max_distance);
+            const vec3 eye = cam.eye();
+            CHECK(std::isfinite(eye.x));
+            CHECK(std::isfinite(eye.y));
+            CHECK(std::isfinite(eye.z));
+        }
+    }
 }

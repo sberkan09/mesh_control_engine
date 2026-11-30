@@ -8,6 +8,7 @@
 //   InputMapHeader | ActionMapDef[map_count] | ActionDef[action_count] | BindingDef[binding_count]
 
 #include "mce/containers/array.h"
+#include "mce/fixed_string.h"
 #include "mce/input/actions.h"
 #include "mce/platform/event.h"
 #include "mce/result.h"
@@ -82,8 +83,16 @@ struct ActionDef {
 namespace MapFlag {
 enum : u32 {
     BlocksBelow = 1u << 0,  // while on the stack, maps beneath it are not evaluated (menus)
+    // Bits 8..11: the local player slot the map belongs to (M-VIEWS step 1). Slot 0 is the stack as
+    // always. A map of slot 1..3 is not on the stack: it is evaluated every tick, its actions are
+    // published as player_action_id(slot, name), and its gamepad bindings read only the pad
+    // assigned to that slot (InputSystem::assign_pad).
+    PlayerShift = 8,
+    PlayerMask = 0xFu << PlayerShift,
 };
 }
+constexpr u32 map_player_flags(u32 slot) { return (slot << MapFlag::PlayerShift) & MapFlag::PlayerMask; }
+constexpr u32 map_player(u32 flags) { return (flags & MapFlag::PlayerMask) >> MapFlag::PlayerShift; }
 
 struct ActionMapDef {
     StringId name;
@@ -93,7 +102,10 @@ struct ActionMapDef {
 };
 
 inline constexpr u32 kInputMapMagic = 0x4D49434Du;  // "MCIM"
-inline constexpr u16 kInputMapVersion = 1;
+// v2 (M-ACCESS): an optional label table after the bindings, one u8 length + UTF-8 bytes per action
+// (the authored name, for options screens). v1 chunks decode with empty labels.
+inline constexpr u16 kInputMapVersion = 2;
+inline constexpr u32 kMaxActionLabel = 47;
 
 struct InputMapHeader {
     u32 magic = kInputMapMagic;
@@ -105,13 +117,18 @@ struct InputMapHeader {
 };
 
 // Parsed, validated map set (owned copy; the chunk can be unmapped after load).
+using ActionLabel = FixedString<kMaxActionLabel + 1>;
+
 struct InputMapSet {
-    explicit InputMapSet(mem::IAllocator& a = mem::heap()) : maps(a), actions(a), bindings(a) {}
+    explicit InputMapSet(mem::IAllocator& a = mem::heap()) : maps(a), actions(a), bindings(a), labels(a) {}
     Array<ActionMapDef> maps;
     Array<ActionDef> actions;
     Array<BindingDef> bindings;
+    Array<ActionLabel> labels;  // per action, its authored name; empty (or all blank) when unknown
 
     const ActionMapDef* find_map(StringId name) const;
+    // The action's authored name, or "" (a v1 chunk, a map built from ids only).
+    StringView label(usize action) const { return action < labels.size() ? labels[action].view() : StringView(); }
 };
 
 // Validates and copies a chunk. Errors: BadMagic, VersionTooNew, Truncated, InvalidArgument
@@ -131,6 +148,9 @@ public:
 
     InputMapBuilder& map(StringId name, u32 flags = 0);
     InputMapBuilder& action(StringId name, ActionType type = ActionType::Button);
+    // By name: also kept as the action's label (InputMapSet::label).
+    InputMapBuilder& action(const char* name, ActionType type = ActionType::Button) { return action(StringView(name), type); }
+    InputMapBuilder& action(StringView name, ActionType type = ActionType::Button);
     InputMapBuilder& bind(const BindingDef& b);
     InputMapBuilder& key(platform::Key k, u8 axis = 0, f32 scale = 1.f);
     InputMapBuilder& mouse_button(platform::MouseButton b);

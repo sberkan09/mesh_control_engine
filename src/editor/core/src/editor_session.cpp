@@ -1,11 +1,20 @@
 #include "mce/editor/editor_session.h"
 
 #include <cstdio>
+#include <cstring>
 
+#include "mce/cook/cook.h"
 #include "mce/cook/envmap.h"
 #include "mce/cook/fs.h"
+#include "mce/cook/hlod.h"
+#include "mce/cook/image.h"
 #include "mce/cook/json.h"
+#include "mce/ecs/hierarchy.h"
+#include "mce/ecs/transform.h"
+#include "mce/kit/gi_visibility.h"
 #include "mce/kit/kit3d.h"
+#include "mce/kit/nav3d.h"
+#include "mce/scene/streaming.h"
 #include "mce/editor/preview_renderer.h"
 #include "mce/log.h"
 
@@ -24,6 +33,53 @@ void log_diags(const cook::DiagList& diags) {
         if (d.severity == cook::Severity::Error) MCE_LOG_ERROR("{}", line.view());
         else MCE_LOG_WARN("{}", line.view());
     }
+}
+
+// The scene file's stem ("untitled" before its first save): the folder of its bakes.
+StringView scene_stem(StringView path) {
+    StringView stem = path.empty() ? StringView("untitled") : path;
+    if (const usize slash = stem.find_last_of("/\\"); slash != StringView::npos) stem = stem.substr(slash + 1);
+    if (const usize dot = stem.find('.'); dot != StringView::npos) stem = stem.substr(0, dot);
+    return stem;
+}
+
+// Writes a bake's sidecar next to `abs` unless one is there (a re-bake keeps its GUID and its settings) and creates
+// the folder. `guid` receives the sidecar's GUID; `settings` is the new sidecar's settings object.
+Result<void> bake_sidecar(const cook::String& abs, StringView importer, asset::Guid& guid, StringView settings = "{}") {
+    cook::String sidecar_abs = abs;
+    sidecar_abs += ".mceasset";
+    guid = {};
+    cook::String sidecar;
+    if (cook::fs::read_text(sidecar_abs.view(), sidecar)) {  // a re-bake keeps the GUID
+        cook::JsonDoc doc;
+        cook::JsonError err;
+        if (doc.parse(sidecar.view(), err)) {
+            if (auto g = asset::parse_guid(doc.root().get("guid").as_string())) guid = g.value();
+        }
+    }
+    const usize slash = abs.view().rfind('/');
+    if (slash != StringView::npos) MCE_TRY(cook::fs::create_directories(abs.view().substr(0, slash)));
+    if (guid == asset::Guid{}) {
+        guid = cook::generate_guid();
+        cook::String text("{ \"guid\": \"");
+        text += asset::to_string(guid).view();
+        text += "\", \"importer\": \"";
+        text += importer;
+        text += "\", \"importer_version\": 1, \"settings\": ";
+        text += settings;
+        text += " }\n";
+        MCE_TRY(cook::fs::write_file_atomic(sidecar_abs.view(), Span<const byte>(reinterpret_cast<const byte*>(text.view().data()), text.size())));
+    }
+    return ok();
+}
+
+// Writes a baked environment (.mcenv, envmap.h) at `abs` and its "envmap" sidecar, keeping the
+// sidecar's GUID when the file was baked before. `guid` receives it.
+Result<void> write_bake(const cook::String& abs, u32 width, u32 height, u32 layers, Span<const u8> rgba, asset::Guid& guid) {
+    MCE_TRY(bake_sidecar(abs, "envmap", guid));
+    Array<byte> file;
+    cook::write_envmap(width, height, layers, rgba, file);
+    return cook::fs::write_file_atomic(abs.view(), file.span());
 }
 
 }  // namespace
@@ -51,9 +107,7 @@ Result<u32> EditorSession::bake_reflection_probes() {
     MCE_TRY(preview_->bake_probes(scene_.world(), bakes));
 
     // assets/probes/<scene file stem>/probe_<id>.mcenv: stable per probe, so re-bakes overwrite.
-    StringView stem = scene_.path().empty() ? StringView("untitled") : scene_.path();
-    if (const usize slash = stem.find_last_of("/\\"); slash != StringView::npos) stem = stem.substr(slash + 1);
-    if (const usize dot = stem.find('.'); dot != StringView::npos) stem = stem.substr(0, dot);
+    const StringView stem = scene_stem(scene_.path());
     struct Written {
         EntityId id;
         asset::Guid guid;
@@ -71,30 +125,9 @@ Result<u32> EditorSession::bake_reflection_probes() {
         std::snprintf(num, sizeof(num), "%u", id);
         rel += StringView(num);
         rel += ".mcenv";
-        const cook::String abs = project_.asset_path(rel.view());
-        cook::String sidecar_abs = abs;
-        sidecar_abs += ".mceasset";
         asset::Guid guid;
-        cook::String sidecar;
-        if (cook::fs::read_text(sidecar_abs.view(), sidecar)) {  // a re-bake keeps the GUID
-            cook::JsonDoc doc;
-            cook::JsonError err;
-            if (doc.parse(sidecar.view(), err)) {
-                if (auto g = asset::parse_guid(doc.root().get("guid").as_string())) guid = g.value();
-            }
-        }
-        const usize slash = abs.view().rfind('/');
-        if (slash != StringView::npos) MCE_TRY(cook::fs::create_directories(abs.view().substr(0, slash)));
-        if (guid == asset::Guid{}) {
-            guid = cook::generate_guid();
-            cook::String text("{ \"guid\": \"");
-            text += asset::to_string(guid).view();
-            text += "\", \"importer\": \"envmap\", \"importer_version\": 1, \"settings\": {} }\n";
-            MCE_TRY(cook::fs::write_file_atomic(sidecar_abs.view(), Span<const byte>(reinterpret_cast<const byte*>(text.view().data()), text.size())));
-        }
-        Array<byte> file;
-        cook::write_envmap(es.width, es.height / render::Forward3D::kProbeLayers, render::Forward3D::kProbeLayers, b.rgba.span(), file);
-        MCE_TRY(cook::fs::write_file_atomic(abs.view(), file.span()));
+        MCE_TRY(write_bake(project_.asset_path(rel.view()), es.width, es.height / render::Forward3D::kProbeLayers,
+                           render::Forward3D::kProbeLayers, b.rgba.span(), guid));
         changed.push_back(rel);
         written.push_back({id, guid});
     }
@@ -112,6 +145,236 @@ Result<u32> EditorSession::bake_reflection_probes() {
     scene_.end_edit();
     MCE_LOG_INFO("editor: baked {} reflection probe(s) into assets/probes/{}/", written.size(), stem);
     return static_cast<u32>(written.size());
+}
+
+Result<void> EditorSession::bake_gi_volume() {
+    constexpr const char* kWhere = "editor.bake_gi";
+    static_assert(render::Forward3D::kGiRgbmRange == cook::kEnvRgbmRange, "the renderer and .mcenv agree on RGBM");
+    if (!project_.is_open()) return Error(Errc::InvalidArgument, kWhere, "no project is open");
+    if (!preview_) return Error(Errc::InvalidArgument, kWhere, "no preview renderer");
+    GiBake bake;
+    MCE_TRY(preview_->bake_gi(scene_.world(), bake));
+    const EntityId id = scene_.entity_for(bake.entity);
+    if (id == kNoEntity || !scene_.get<kit::GiVolume3D>(id))
+        return Error(Errc::Unsupported, kWhere, "the volume belongs to a prefab instance: bake it in its prefab");
+
+    // assets/gi/<scene file stem>/gi_<id>.mcenv: one RGBM layer of the volume's texels.
+    cook::String rel("gi/");
+    rel += scene_stem(scene_.path());
+    rel += "/gi_";
+    char num[16];
+    std::snprintf(num, sizeof(num), "%u", id);
+    rel += StringView(num);
+    rel += ".mcenv";
+    asset::Guid guid;
+    MCE_TRY(write_bake(project_.asset_path(rel.view()), bake.width, bake.height, 1, bake.rgba.span(), guid));
+    watcher_.poll(0.0, 0.0);  // the write is ours: re-baseline the watcher
+    const HotReloadResult r = hot_reload(Span<const cook::String>(&rel, 1));
+    if (r.failed > 0) return Error(Errc::ImportFailed, kWhere, "the baked volume did not cook (see the log)");
+
+    scene_.begin_edit("Bake GI volume");
+    kit::GiVolume3D g = *scene_.get<kit::GiVolume3D>(id);
+    g.baked.guid = guid;
+    scene_.set(id, g);
+    // M-GI2 50h: a bake of a volume with GiVisibility3D holds the 10-texel record; stamp the format it was made with
+    // (kit::kGiRecordFormat) so Kit3DExtract refuses a bake of another one.
+    if (const kit::GiVisibility3D* v = scene_.get<kit::GiVisibility3D>(id); v && v->bake_format != kit::kGiRecordFormat) {
+        kit::GiVisibility3D stamped = *v;
+        stamped.bake_format = kit::kGiRecordFormat;
+        scene_.set(id, stamped);
+    }
+    scene_.end_edit();
+    MCE_LOG_INFO("editor: baked the GI volume into assets/{}", rel.view());
+    return ok();
+}
+
+Result<physics::NavBakeStats3D> EditorSession::bake_navmesh() {
+    constexpr const char* kWhere = "editor.bake_navmesh";
+    if (!project_.is_open()) return Error(Errc::InvalidArgument, kWhere, "no project is open");
+    World& world = scene_.world();
+    Entity surface;
+    world.query<const kit::NavMeshSurface3D>().each([&](Entity e, const kit::NavMeshSurface3D&) {
+        if (surface.is_null()) surface = e;
+    });
+    if (surface.is_null()) return Error(Errc::NotFound, kWhere, "the scene has no NavMeshSurface3D");
+    const EntityId id = scene_.entity_for(surface);
+    if (id == kNoEntity || !scene_.get<kit::NavMeshSurface3D>(id))
+        return Error(Errc::Unsupported, kWhere, "the surface belongs to a prefab instance: bake it in its prefab");
+    Array<byte> blob;
+    physics::NavBakeStats3D stats;
+    if (!kit::bake_scene_navmesh(world, surface, project_.mounted(), blob, &stats))
+        return Error(Errc::InvalidArgument, kWhere, "nothing to bake (no colliders), or the settings are out of range (see the log)");
+
+    // assets/navmesh/<scene file stem>/nav_<id>.mcnav: stable per surface, so re-bakes overwrite.
+    cook::String rel("navmesh/");
+    rel += scene_stem(scene_.path());
+    rel += "/nav_";
+    char num[16];
+    std::snprintf(num, sizeof(num), "%u", id);
+    rel += StringView(num);
+    rel += ".mcnav";
+    const cook::String abs = project_.asset_path(rel.view());
+    asset::Guid guid;
+    MCE_TRY(bake_sidecar(abs, "navmesh", guid));
+    MCE_TRY(cook::fs::write_file_atomic(abs.view(), blob.span()));
+    watcher_.poll(0.0, 0.0);  // the write is ours: re-baseline the watcher
+    const HotReloadResult r = hot_reload(Span<const cook::String>(&rel, 1));
+    if (r.failed > 0) return Error(Errc::ImportFailed, kWhere, "the baked navmesh did not cook (see the log)");
+
+    kit::NavMeshSurface3D s = *scene_.get<kit::NavMeshSurface3D>(id);
+    if (s.baked.guid != guid) {
+        scene_.begin_edit("Bake navmesh");
+        s.baked.guid = guid;
+        scene_.set(id, s);
+        scene_.end_edit();
+    }
+    MCE_LOG_INFO("editor: baked the navmesh into assets/{} ({} x {} tiles, {} layers, {} bytes)", rel.view(), stats.tiles_x,
+                 stats.tiles_z, stats.layers, stats.bytes);
+    return stats;
+}
+
+namespace {
+
+// The impostor half of bake_hlod: the chunk's sources (kit::collect_chunk_sources, as the proxy saw them) captured by
+// cook::bake_impostor, written as <stem>_far.png (the atlas, a "texture" sidecar) and <stem>_far.mchlod.
+Result<void> bake_chunk_impostor(EditorProject& project, asset::Guid scene, const math::vec3& origin,
+                                 const kit::HlodBakeSettings3D& settings, const cook::ImpostorSettings& impostor,
+                                 const cook::String& stem, EditorSession::HlodBakeRow& row, Array<cook::String>& written) {
+    cook::String png_rel = stem, mesh_rel = stem;
+    png_rel += "_far.png";
+    mesh_rel += "_far.mchlod";
+    const cook::String png_abs = project.asset_path(png_rel.view()), mesh_abs = project.asset_path(mesh_rel.view());
+    const bool had_png = cook::fs::exists(png_abs.view());
+    asset::Guid atlas;
+    MCE_TRY(bake_sidecar(png_abs, "texture", atlas, "{ \"srgb\": true, \"filter\": \"linear\" }"));
+
+    struct Ctx {
+        asset::AssetSystem* assets;
+        const cook::ImpostorSettings* settings;
+        asset::Guid atlas;
+        Array<asset::AnyHandle> held;  // the textures the capture read
+        cook::ImpostorBake bake;
+        bool ok = false;
+    } ctx{project.mounted(), &impostor, atlas, {}, {}, false};
+    kit::collect_chunk_sources(
+        *project.mounted(), scene, origin, settings,
+        [](Span<const kit::ChunkSource3D> sources, void* user) {
+            Ctx& c = *static_cast<Ctx*>(user);
+            Array<cook::ImpostorSource> in;
+            in.reserve(sources.size());
+            for (const kit::ChunkSource3D& s : sources) {
+                cook::ImpostorSource src;
+                src.mesh = s.mesh;
+                src.world = s.world;
+                src.tint = s.tint;
+                src.material = s.material;
+                src.group = s.group;
+                in.push_back(src);
+            }
+            const auto texture = [](asset::Guid g, void* u) -> Span<const byte> {
+                Ctx& t = *static_cast<Ctx*>(u);
+                const Result<asset::AssetHandle<asset::Texture>> h = t.assets->load_sync<asset::Texture>(g);
+                if (!h) return {};
+                t.held.push_back(h.value());
+                return t.assets->resolve(h.value());
+            };
+            c.ok = cook::bake_impostor(in.span(), texture, &c, c.atlas, *c.settings, c.bake);
+        },
+        &ctx);
+    for (const asset::AnyHandle& h : ctx.held) ctx.assets->release(h);
+    row.impostor_stats = ctx.bake.stats;
+    if (!ctx.ok) {
+        if (!had_png) {  // nothing to capture: no stray sidecar
+            cook::String sidecar = png_abs;
+            sidecar += ".mceasset";
+            cook::fs::remove(sidecar.view());
+        }
+        return ok();
+    }
+    Array<byte> png, file;
+    MCE_TRY(cook::encode_png(ctx.bake.atlas_width, ctx.bake.atlas_height, ctx.bake.atlas.span(), png));
+    MCE_TRY(cook::fs::write_file_atomic(png_abs.view(), png.span()));
+    MCE_TRY(bake_sidecar(mesh_abs, "hlod", row.impostor));
+    cook::write_hlod_file(ctx.bake.mesh.span(), file);
+    MCE_TRY(cook::fs::write_file_atomic(mesh_abs.view(), file.span()));
+    row.impostor_bytes = static_cast<u32>(file.size());
+    written.push_back(png_rel);
+    written.push_back(mesh_rel);
+    return ok();
+}
+
+}  // namespace
+
+Result<Array<EditorSession::HlodBakeRow>> EditorSession::bake_hlod(const kit::HlodBakeSettings3D& settings, EntityId only,
+                                                                   const cook::ImpostorSettings* impostor) {
+    constexpr const char* kWhere = "editor.bake_hlod";
+    if (!project_.is_open() || !project_.mounted()) return Error(Errc::InvalidArgument, kWhere, "no project is open");
+    World& world = scene_.world();
+    struct Chunk {
+        EntityId id;
+        asset::Guid scene;
+        math::vec3 origin;
+    };
+    Array<Chunk> chunks;
+    world.query<const scene::SceneChunk&>().each([&](Entity e, const scene::SceneChunk& c) {
+        const EntityId id = scene_.entity_for(e);
+        if (id == kNoEntity || (only != kNoEntity && id != only) || c.scene.guid.is_null()) return;
+        const LocalTransform* t = scene_.get<LocalTransform>(id);
+        chunks.push_back({id, c.scene.guid, t ? t->position : math::vec3{}});
+    });
+    if (chunks.empty()) return Error(Errc::NotFound, kWhere, "the scene has no SceneChunk with an area scene");
+
+    Array<HlodBakeRow> rows;
+    Array<cook::String> written;
+    for (const Chunk& c : chunks) {
+        HlodBakeRow row;
+        row.chunk = c.id;
+        Array<byte> mesh, file;
+        if (kit::bake_chunk_hlod(*project_.mounted(), c.scene, c.origin, settings, mesh, &row.stats)) {
+            // assets/hlod/<scene file stem>/chunk_<id>.mchlod: stable per chunk, so re-bakes overwrite.
+            cook::String stem("hlod/");
+            stem += scene_stem(scene_.path());
+            stem += "/chunk_";
+            char num[16];
+            std::snprintf(num, sizeof(num), "%u", c.id);
+            stem += StringView(num);
+            cook::String rel = stem;
+            rel += ".mchlod";
+            const cook::String abs = project_.asset_path(rel.view());
+            // Two simplified far levels for the parts whose sources had none (the hlod importer's lod_levels).
+            MCE_TRY(bake_sidecar(abs, "hlod", row.proxy, "{ \"lod_levels\": 2 }"));
+            cook::write_hlod_file(mesh.span(), file);
+            MCE_TRY(cook::fs::write_file_atomic(abs.view(), file.span()));
+            row.bytes = static_cast<u32>(file.size());
+            written.push_back(rel);
+            if (impostor) MCE_TRY(bake_chunk_impostor(project_, c.scene, c.origin, settings, *impostor, stem, row, written));
+        }
+        rows.push_back(row);
+    }
+    if (!written.empty()) {
+        watcher_.poll(0.0, 0.0);  // the writes are ours: re-baseline the watcher
+        const HotReloadResult r = hot_reload(written.span());
+        if (r.failed > 0) return Error(Errc::ImportFailed, kWhere, "a baked HLOD did not cook (see the log)");
+    }
+
+    bool editing = false;
+    for (const HlodBakeRow& row : rows) {
+        if (row.proxy.is_null()) continue;
+        const kit::ChunkLod3D* cur = scene_.get<kit::ChunkLod3D>(row.chunk);
+        if (cur && cur->proxy.guid == row.proxy && (row.impostor.is_null() || cur->impostor.guid == row.impostor)) continue;
+        if (!editing) {
+            scene_.begin_edit("Bake HLOD");
+            editing = true;
+        }
+        if (!cur) scene_.add_component(row.chunk, refl::type_of<kit::ChunkLod3D>());
+        kit::ChunkLod3D lod = *scene_.get<kit::ChunkLod3D>(row.chunk);
+        lod.proxy.guid = row.proxy;
+        if (!row.impostor.is_null()) lod.impostor.guid = row.impostor;
+        scene_.set(row.chunk, lod);
+    }
+    if (editing) scene_.end_edit();
+    MCE_LOG_INFO("editor: baked {} HLOD prox{} for {} chunk(s)", written.size(), written.size() == 1 ? "y" : "ies", rows.size());
+    return rows;
 }
 
 Result<void> EditorSession::apply_to_prefab(asset::Guid prefab, const DocComponent& value, u64 fields) {
@@ -137,6 +400,67 @@ Result<void> EditorSession::apply_to_prefab(asset::Guid prefab, const DocCompone
     MCE_TRY(write_asset(rel.view(), out.view()));  // re-cooks the prefab and refreshes the ghosts
     MCE_LOG_INFO("editor: applied {} to prefab {}", value.type->name, rel.view());
     return ok();
+}
+
+Result<asset::Guid> EditorSession::create_prefab_from(EntityId root, StringView rel_path, bool replace) {
+    constexpr const char* kWhere = "editor.prefab_create";
+    if (!project_.is_open()) return Error(Errc::InvalidArgument, kWhere, "no project is open");
+    const DocEntity* top = scene_.doc().find(root);
+    if (!top) return Error(Errc::NotFound, kWhere, "no such entity");
+    if (rel_path.size() < 10 || rel_path.substr(rel_path.size() - 9) != ".mcprefab")
+        return Error(Errc::InvalidArgument, kWhere, "a prefab path ends in .mcprefab");
+    if (cook::fs::exists(project_.asset_path(rel_path).view())) return Error(Errc::AlreadyExists, kWhere, rel_path);
+
+    // The subtree in document order, root first.
+    Array<EntityId> ids;
+    ids.push_back(root);
+    for (const DocEntity& e : scene_.doc().entities())
+        if (e.id != root && scene_.is_ancestor(root, e.id)) ids.push_back(e.id);
+    SceneDocument prefab;
+    const cook::String name(top->name.view());
+    prefab.reset(name.view());
+    prefab.set_kind(DocKind::Prefab);
+    prefab.set_guid(cook::generate_guid());
+    for (EntityId id : ids) {
+        const DocEntity& e = *scene_.doc().find(id);
+        prefab.insert(e.name.view(), -1, e.id);  // same ids: internal references keep resolving
+        prefab.find(e.id)->prefab = e.prefab;
+        for (const DocComponent& c : e.components) {
+            if (id == root && c.type == &refl::type_of<ChildOf>()) continue;  // the instance keeps the parent
+            DocComponent* dst = prefab.add_component(e.id, *c.type);
+            std::memcpy(dst->data(), c.data(), c.type->size);
+            dst->overrides = c.overrides;
+            visit_entity_refs(*c.type, dst->data(), [](Entity* f, void* user) {
+                const Array<EntityId>& inside = *static_cast<const Array<EntityId>*>(user);
+                bool keep = false;
+                for (EntityId i : inside) keep |= i == doc_entity_id(*f);
+                if (!keep) *f = Entity::null;
+            }, &ids);
+        }
+    }
+    // The root's placement is the instance's own: the prefab keeps an identity transform there.
+    if (DocComponent* t = prefab.find(root)->find(refl::type_of<LocalTransform>())) {
+        const LocalTransform identity{};
+        std::memcpy(t->data(), &identity, sizeof(identity));
+    }
+    cook::String text;
+    prefab.serialize(text);
+    MCE_TRY(write_asset(rel_path, text.view()));
+    const asset::Guid guid = prefab.guid();
+    if (!project_.find(guid)) return Error(Errc::ImportFailed, kWhere, "the new prefab did not cook (see the log)");
+    MCE_LOG_INFO("editor: saved {} entities as prefab {}", ids.size(), rel_path);
+    if (!replace) return guid;
+
+    const LocalTransform placement = scene_.get<LocalTransform>(root) ? *scene_.get<LocalTransform>(root) : LocalTransform{};
+    const EntityId parent = scene_.parent_of(root);
+    const i32 index = scene_.doc().index_of(root);
+    scene_.begin_edit("Replace with prefab");
+    scene_.destroy_entity(root);
+    const EntityId inst = scene_.create_prefab_instance(name.view(), guid, index);
+    scene_.set(inst, placement);
+    if (parent != kNoEntity) scene_.set_parent(inst, parent);
+    scene_.end_edit();
+    return guid;
 }
 
 Result<void> EditorSession::open_project(StringView root) {
@@ -210,17 +534,19 @@ Result<void> EditorSession::save_scene_as(StringView path, asset::Guid keep) {
     return ok();
 }
 
-const cook::CookReport& EditorSession::cook(bool pack, bool adopt) {
+const cook::CookReport& EditorSession::cook(bool pack, bool adopt, Span<const cook::String> paths, bool skip_errors,
+                                            u32 max_texture_size, cook::TextureCompression textures) {
     play_.stop();  // the play world reads the mounted tree the cook replaces
     if (preview_) preview_->set_assets(nullptr);
     scene_.set_assets(nullptr);
-    const cook::CookReport& report = project_.cook(pack, adopt);
+    const cook::CookReport& report = project_.cook(pack, adopt, paths, skip_errors, max_texture_size, textures);
     attach_preview();
     return report;
 }
 
-cook::String EditorSession::autosave_path() const {
-    const StringView path = scene_.path();
+cook::String EditorSession::autosave_path() const { return autosave_path_for(scene_.path()); }
+
+cook::String EditorSession::autosave_path_for(StringView path) const {
     cook::String rel;
     if (project_.is_open()) {
         if (path.empty()) rel = "untitled.mcscene";
@@ -325,6 +651,7 @@ bool EditorSession::tick_hot_reload(f64 now, f64 interval) {
 
 HotReloadResult EditorSession::hot_reload(Span<const cook::String> changed) {
     if (!project_.is_open()) return {};
+    ++reload_count_;
     struct Ctx {
         EditorSession* self;
     } ctx{this};

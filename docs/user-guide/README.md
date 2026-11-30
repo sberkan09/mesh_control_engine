@@ -18,13 +18,13 @@ code as built and why; this guide links to them where you may want the full deta
 | 4 | [Scenes, entities and prefabs](04-scenes-and-prefabs.md) | Author a level, parent entities, make and override prefabs |
 | 5 | [Assets and the cook](05-assets.md) | Import textures, sounds, fonts and models; cook; pack |
 | 6 | [Game code](06-game-code.md) | Components, systems, phases, events, resources, the module contract |
-| 7 | [2D games](07-2d.md) | Sprites, cameras, text, parallax, lighting, post effects, tilemaps, particles, pathfinding |
+| 7 | [2D games](07-2d.md) | Sprites, cameras, text, parallax, lighting, post effects, tilemaps, particles, pathfinding, 2D skeletons |
 | 8 | [3D games](08-3d.md) | glTF models, materials, the forward renderer, the 3D physics world |
 | 9 | [Physics](09-physics.md) | Bodies, colliders, the character controller, triggers, queries, joints |
 | 10 | [Audio](10-audio.md) | Sound sources, one-shots, buses, 3D audio, music streams |
 | 11 | [Input](11-input.md) | The action snapshot, the default map, gamepads, rebinding |
 | 12 | [UI and the console](12-ui-and-console.md) | HUD text, runtime menus, the developer console, convars |
-| 13 | [Sequences, state machines and saves](13-sequences-fsm-saves.md) | Scripted action lists, FSM helper, save games, replays |
+| 13 | [Sequences, state machines and saves](13-sequences-fsm-saves.md) | Scripted action lists, timelines, FSM helper, behavior trees, save games, replays |
 | 14 | [Working with an AI agent (MCP)](14-mcp-ai-workflow.md) | The project MCP server, its tools, a proven workflow, pitfalls |
 | 15 | [Shipping](15-shipping.md) | The ship zip, symbols, crash reports, version metadata, cheats |
 | 16 | [Command-line reference](16-command-line.md) | Flags and convars of the player, the editor, the MCP server and the cook |
@@ -34,14 +34,21 @@ code as built and why; this guide links to them where you may want the full deta
 | 20 | [Multiplayer (optional)](20-multiplayer.md) | Opt a game into networking, run a server and clients, replicate entities |
 | 21 | [Novels and dialogue (optional)](21-novels-and-dialogue.md) | A visual novel from a template, the story script, NPC dialogue in any game and its dialogue box |
 | 22 | [Purchases and ads (optional)](22-purchases-and-ads.md) | Sell products and show ads: the store catalog, game code, consent, fakes for testing, store declarations |
-| 23 | [Live services (optional)](23-live-services.md) | Analytics events, crash reports sent on the next launch, remote config and game services (achievements, leaderboards, cloud saves) |
+| — | [Recipes](recipes/README.md) | One job each, start to finish: a level a bot can finish, screens that stay right, a new component live |
+| 23 | [Live services (optional)](23-live-services.md) | Analytics events, crash reports sent on the next launch, remote config, game services (achievements, leaderboards, cloud saves), the demo and vendor setup |
+| 24 | [Accessibility](24-accessibility.md) | Subtitles, color filters, text size, remapping and screen readers: what players get, what a game does, what `project_check` flags |
+| 25 | [Performance](25-performance.md) | Record a capture, budgets per target, measure and compare over MCP, read captures in the editor, a counter gate in CI |
+| 26 | [Steam](26-steam.md) | Sign-in, achievements, leaderboards and Steam Cloud, the overlay, rich presence, Steam Input, depots for steamcmd, the demo and a release checklist |
+| 27 | [Scripting in Luau](27-scripting.md) | Luau scripts as cooked assets, ScriptSystem in a scene, the `mce` API, the sandbox and its rules |
+| 28 | [Procedural levels](28-procedural-levels.md) | Seeded level generators (rooms, caves, walk, noise, WFC), `procgen_run`, baking into a tilemap, the `reachable` test check |
+| 29 | [Roads and traffic](29-roads-and-traffic.md) | A city's road network as a `.mcroads` asset: junctions, lanes, turns, right of way and traffic lights |
 
 ## Conventions used in this guide
 
 - Commands are written for a Linux checkout with the `linux-gcc-debug` preset. Substitute your
   preset (`msvc-debug`, `macos-debug`, `linux-clang-release`, ...) and the matching `build/<preset>/`
   directory. On Windows, executables end in `.exe` and the game module is linked into the host
-  (see [Game code](06-game-code.md#platform-notes)).
+  (see [Game code](06-game-code.md#614-platform-notes)).
 - `<Project>` is a project folder under `projects/` (for example `projects/MyGame`) and `<game>`
   is its game id (`my_game`): the C++ namespace, the CMake target and the executable name.
 - Units are metres, seconds and degrees unless a field says otherwise. The world is right-handed,

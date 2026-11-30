@@ -1,0 +1,519 @@
+{
+ "format": "mce-prefab",
+ "version": 1,
+ "guid": "ba637b4f-69f3-5217-a6fc-f75f861caf4c",
+ "name": "traffic_car",
+ "entities": [
+  {
+   "name": "Car",
+   "components": {
+    "LocalTransform": {},
+    "RigidBody3D": {
+     "half": [
+      0.9,
+      0.4,
+      1.5
+     ],
+     "density": 300,
+     "contact_events": 1,
+     "contact_min_speed": 4
+    },
+    "Vehicle3D": {
+     "engine_torque": 900,
+     "self_right": 1,
+     "anti_roll": 8000,
+     "steer_assist": 180,
+     "wheel_fl": "$2",
+     "wheel_fr": "$4",
+     "wheel_rl": "$6",
+     "wheel_rr": "$8",
+     "track": 0.404,
+     "front_axle": -0.627,
+     "rear_axle": 0.627,
+     "wheel_radius": 0.285,
+     "wheel_width": 0.332,
+     "wheel_y": -0.265
+    },
+    "VehicleSeat3D": {
+     "seat": [
+      0,
+      0.2,
+      0.1
+     ],
+     "exit": [
+      -1.7,
+      0,
+      0
+     ],
+     "locked": 1
+    },
+    "AudioSource": {
+     "clip": "guid:c5ee0af8-f311-5954-8384-09c22a237c8b",
+     "bus": "SFX",
+     "loop": true,
+     "play_on_start": true,
+     "gain_db": -60,
+     "priority": 90
+    },
+    "AudioSpatial": {
+     "attenuation_id": 1
+    },
+    "EngineAudio": {
+     "idle_pitch": 0.8,
+     "top_pitch": 2.3,
+     "top_speed": 28,
+     "idle_db": -14,
+     "top_db": -6,
+     "parked_db": -60
+    },
+    "SpotLight3D": {
+     "color": [
+      1.0,
+      0.92,
+      0.75,
+      1
+     ],
+     "offset": [
+      0,
+      0.55,
+      -1.9
+     ],
+     "direction": [
+      0,
+      -0.14,
+      -1
+     ],
+     "intensity": 9,
+     "radius": 34,
+     "outer_deg": 34,
+     "inner_deg": 16
+    },
+    "TimedLight3D": {
+     "on_hour": 18.5,
+     "off_hour": 5.75,
+     "fade_minutes": 20
+    },
+    "ImpactAudio": {
+     "clip": "guid:066adc1a-22df-5abe-82f0-9f3109c0e129",
+     "min_speed": 4,
+     "full_speed": 18,
+     "quiet_db": -10,
+     "loud_db": 0
+    },
+    "ImpactDamage3D": {
+     "min_speed": 6,
+     "damage_per_ms": 5,
+     "occupant_share": 0.4
+    },
+    "ParticleEmitter3D": {
+     "color_start": [
+      2.5,
+      1.0,
+      0.25,
+      0.9
+     ],
+     "color_end": [
+      0.06,
+      0.06,
+      0.06,
+      0
+     ],
+     "offset": [
+      0,
+      0.5,
+      -1.1
+     ],
+     "box": [
+      0.4,
+      0.1,
+      0.4
+     ],
+     "direction": [
+      0,
+      1,
+      0
+     ],
+     "gravity": [
+      0,
+      1.2,
+      0
+     ],
+     "spread_deg": 18,
+     "rate": 14,
+     "speed_min": 1.0,
+     "speed_max": 2.2,
+     "lifetime_min": 2.5,
+     "lifetime_max": 3.5,
+     "drag": 0.6,
+     "size_start": 0.5,
+     "size_end": 2.2,
+     "max_particles": 128,
+     "seed": 9,
+     "collide": 0,
+     "additive": 0,
+     "emitting": 0
+    },
+    "ParticleBurst": {
+     "count": 60,
+     "on": "Died",
+     "keep_emitting": 1
+    },
+    "SfxTrigger": {
+     "clip": "guid:066adc1a-22df-5abe-82f0-9f3109c0e129",
+     "gain_db": -2,
+     "gain_jitter_db": 2,
+     "on": "Died"
+    },
+    "ShakeTrigger": {
+     "trauma": 0.35,
+     "on": "Died"
+    },
+    "Health3D": {
+     "max": 150,
+     "team": 0,
+     "destroy_on_death": 1,
+     "linger": 10
+    },
+    "TrafficDriver3D": {}
+   }
+  },
+  {
+   "name": "Model",
+   "components": {
+    "ChildOf": {
+     "parent": "$0"
+    },
+    "LocalTransform": {
+     "position": [
+      0,
+      -0.79,
+      0
+     ],
+     "rotation": [
+      0,
+      1.0,
+      0,
+      0.0
+     ],
+     "scale": [
+      0.95,
+      0.95,
+      0.95
+     ]
+    },
+    "MeshRef": {
+     "mesh": "guid:7a46d2a1-316b-595f-8197-5181e4e4b428"
+    }
+   }
+  },
+  {
+   "name": "Wheel fl",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      0,
+      -1000,
+      0
+     ]
+    }
+   }
+  },
+  {
+   "name": "Wheel fl model",
+   "components": {
+    "ChildOf": {
+     "parent": "$2"
+    },
+    "LocalTransform": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "rotation": [
+      0,
+      1.0,
+      0,
+      0.0
+     ],
+     "scale": [
+      0.95,
+      0.95,
+      0.95
+     ]
+    },
+    "MeshRef": {
+     "mesh": "guid:ae12b2df-df9f-5ac0-8d3a-d3c58772b64b"
+    }
+   }
+  },
+  {
+   "name": "Wheel fr",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      0,
+      -1000,
+      0
+     ]
+    }
+   }
+  },
+  {
+   "name": "Wheel fr model",
+   "components": {
+    "ChildOf": {
+     "parent": "$4"
+    },
+    "LocalTransform": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      0.95,
+      0.95,
+      0.95
+     ]
+    },
+    "MeshRef": {
+     "mesh": "guid:ae12b2df-df9f-5ac0-8d3a-d3c58772b64b"
+    }
+   }
+  },
+  {
+   "name": "Wheel rl",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      0,
+      -1000,
+      0
+     ]
+    }
+   }
+  },
+  {
+   "name": "Wheel rl model",
+   "components": {
+    "ChildOf": {
+     "parent": "$6"
+    },
+    "LocalTransform": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "rotation": [
+      0,
+      1.0,
+      0,
+      0.0
+     ],
+     "scale": [
+      0.95,
+      0.95,
+      0.95
+     ]
+    },
+    "MeshRef": {
+     "mesh": "guid:ae12b2df-df9f-5ac0-8d3a-d3c58772b64b"
+    }
+   }
+  },
+  {
+   "name": "Wheel rr",
+   "components": {
+    "LocalTransform": {
+     "position": [
+      0,
+      -1000,
+      0
+     ]
+    }
+   }
+  },
+  {
+   "name": "Wheel rr model",
+   "components": {
+    "ChildOf": {
+     "parent": "$8"
+    },
+    "LocalTransform": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      0.95,
+      0.95,
+      0.95
+     ]
+    },
+    "MeshRef": {
+     "mesh": "guid:ae12b2df-df9f-5ac0-8d3a-d3c58772b64b"
+    }
+   }
+  },
+  {
+   "name": "Tail lamp",
+   "components": {
+    "ChildOf": {
+     "parent": "$0"
+    },
+    "LocalTransform": {
+     "position": [
+      0,
+      -0.2,
+      2.0
+     ]
+    },
+    "PointLight3D": {
+     "color": [
+      1.0,
+      0.04,
+      0.02,
+      1
+     ],
+     "intensity": 0,
+     "radius": 4.5,
+     "enabled": 0
+    },
+    "BrakeLight3D": {
+     "braking": 7.0,
+     "reverse": 3.0,
+     "headlight_idle": 1.5,
+     "strobe_decel": 8,
+     "soft_scale": 0.5
+    }
+   }
+  },
+  {
+   "name": "Left signal",
+   "components": {
+    "ChildOf": {
+     "parent": "$0"
+    },
+    "LocalTransform": {
+     "position": [
+      -0.75,
+      -0.2,
+      2.0
+     ]
+    },
+    "PointLight3D": {
+     "color": [
+      1.0,
+      0.55,
+      0.05,
+      1
+     ],
+     "intensity": 0,
+     "radius": 3.0,
+     "enabled": 0
+    },
+    "TurnSignal3D": {
+     "side": -1,
+     "intensity": 5.0,
+     "linger_s": 1.2
+    }
+   }
+  },
+  {
+   "name": "Right signal",
+   "components": {
+    "ChildOf": {
+     "parent": "$0"
+    },
+    "LocalTransform": {
+     "position": [
+      0.75,
+      -0.2,
+      2.0
+     ]
+    },
+    "PointLight3D": {
+     "color": [
+      1.0,
+      0.55,
+      0.05,
+      1
+     ],
+     "intensity": 0,
+     "radius": 3.0,
+     "enabled": 0
+    },
+    "TurnSignal3D": {
+     "side": 1,
+     "intensity": 5.0,
+     "linger_s": 1.2
+    }
+   }
+  },
+  {
+   "name": "Left front signal",
+   "components": {
+    "ChildOf": {
+     "parent": "$0"
+    },
+    "LocalTransform": {
+     "position": [
+      -0.75,
+      -0.2,
+      -2.0
+     ]
+    },
+    "PointLight3D": {
+     "color": [
+      1.0,
+      0.55,
+      0.05,
+      1
+     ],
+     "intensity": 0,
+     "radius": 3.0,
+     "enabled": 0
+    },
+    "TurnSignal3D": {
+     "side": -1,
+     "intensity": 5.0,
+     "linger_s": 1.2
+    }
+   }
+  },
+  {
+   "name": "Right front signal",
+   "components": {
+    "ChildOf": {
+     "parent": "$0"
+    },
+    "LocalTransform": {
+     "position": [
+      0.75,
+      -0.2,
+      -2.0
+     ]
+    },
+    "PointLight3D": {
+     "color": [
+      1.0,
+      0.55,
+      0.05,
+      1
+     ],
+     "intensity": 0,
+     "radius": 3.0,
+     "enabled": 0
+    },
+    "TurnSignal3D": {
+     "side": 1,
+     "intensity": 5.0,
+     "linger_s": 1.2
+    }
+   }
+  }
+ ]
+}

@@ -1,6 +1,8 @@
 #include "mce/render/renderer.h"
 
 #include "mce/log.h"
+#include "mce/memory/frame_slots.h"
+#include "shaders_cvd.h"
 
 namespace mce::render {
 
@@ -45,8 +47,14 @@ layout(location = 1) in vec4 v_color;
 layout(location = 2) flat in uint v_packed;
 layout(location = 3) in vec2 v_world;
 layout(location = 0) out vec4 o_color;
+// BC5 normal maps sample as (x, y, 0, 1): z is rebuilt only when b == 0.0, so RGBA8 maps keep their bits (M-CONTENT 1b).
+vec3 unpack_normal(vec4 t) {
+    vec3 n = t.xyz * 2.0 - 1.0;
+    if (t.b == 0.0) n.z = sqrt(max(1.0 - dot(n.xy, n.xy), 0.0));
+    return n;
+}
 vec3 shade(float layer) {
-    vec3 n = texture(u_normal, vec3(v_uv, layer)).xyz * 2.0 - 1.0;
+    vec3 n = unpack_normal(texture(u_normal, vec3(v_uv, layer)));
     uint o = (v_packed >> 8) & 0xFFFFu;
     if ((o & 0x4000u) != 0u) n.x = -n.x;
     if ((o & 0x8000u) != 0u) n.y = -n.y;
@@ -68,8 +76,12 @@ vec3 linear_to_srgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.
 void main() {
     float layer = float(v_packed & 0xFFu);
     uint flags = v_packed >> 24;
-    vec4 texel = (flags & 1u) != 0u ? vec4(1.0, 1.0, 1.0, texture(u_font, vec3(v_uv, layer)).r)
-                                    : texture(u_atlas, vec3(v_uv, layer));
+    // Font atlases: coverage is the alpha; a distance field (flag 4) is thresholded at 0.5 over one
+    // screen pixel, so magnified text keeps a hard edge. The derivative is taken outside the branch.
+    float field = texture(u_font, vec3(v_uv, layer)).r;
+    float aa = max(fwidth(field), 1e-4);
+    float cover = (flags & 4u) != 0u ? clamp((field - 0.5) / aa + 0.5, 0.0, 1.0) : field;
+    vec4 texel = (flags & 1u) != 0u ? vec4(1.0, 1.0, 1.0, cover) : texture(u_atlas, vec3(v_uv, layer));
     vec4 c = texel * vec4(srgb_to_linear(v_color.rgb), v_color.a);
     if ((flags & 2u) != 0u) c.rgb *= shade(layer);
     vec3 rgb = u_params.x > 0.5 ? linear_to_srgb(clamp(c.rgb, 0.0, 1.0)) : c.rgb;
@@ -77,8 +89,8 @@ void main() {
 }
 )";
 
-// 2D post (FR-R2D-100): chromatic aberration (radial R/B split), a 16³ strip-LUT grade, then the
-// vignette. Bindings: PostU = 1, the frame = 6, the LUT = 7.
+// 2D post (FR-R2D-100): chromatic aberration (radial R/B split), a 16³ strip-LUT grade, the
+// vignette, then the color-vision correction (M-ACCESS). Bindings: PostU = 1, the frame = 6, the LUT = 7.
 constexpr const char* kPostVS = R"(#version 450 core
 layout(location = 0) out vec2 v_uv;
 out gl_PerVertex { vec4 gl_Position; };
@@ -89,7 +101,7 @@ void main() {
 }
 )";
 
-constexpr const char* kPostFS = R"(#version 450 core
+constexpr const char* kPostFS = "#version 450 core\n" MCE_GLSL_CVD R"(
 layout(std140, binding = 1) uniform PostU { vec4 u_enable; vec4 u_vignette; vec4 u_grade; };
 layout(binding = 6) uniform sampler2D u_src;
 layout(binding = 7) uniform sampler2DArray u_lut;
@@ -117,14 +129,19 @@ void main() {
         float r = length(vec2(d.x * u_vignette.w, d.y)) * 2.0;
         c *= 1.0 - u_vignette.x * smoothstep(u_vignette.y, u_vignette.y + u_vignette.z, r);
     }
+    if (u_enable.w > 0.5) {  // color-vision correction: on linear values, last
+        vec3 l = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
+        l = cvd_correct(int(u_enable.w + 0.5), u_grade.y, clamp(l, 0.0, 1.0));
+        c = mix(l * 12.92, 1.055 * pow(l, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, l));
+    }
     o_color = vec4(c, 1.0);
 }
 )";
 
 struct PostU {
-    math::vec4 enable;    // x vignette, y grade, z aberration
+    math::vec4 enable;    // x vignette, y grade, z aberration, w color-vision mode (0 = off)
     math::vec4 vignette;  // intensity, radius, softness, aspect
-    math::vec4 grade;     // lut strength, -, aberration
+    math::vec4 grade;     // lut strength, color-vision strength, aberration
 };
 
 struct FrameU {
@@ -210,6 +227,7 @@ ResultV Renderer::create_pipelines() {
 
 void Renderer::shutdown() {
     if (!device_) return;
+    for (u32 i = 0; i < Forward3D::kMaxViews; ++i) release_staging(i);
     forward_.shutdown();
     meshes_.shutdown();
     for (TilemapSlot& t : tilemaps_)
@@ -258,6 +276,7 @@ Result<Font> Renderer::create_font(const FontMetrics& metrics, Span<const FontGl
     sd.texture_key = fs.texture_key;
     sd.filter = rhi::Filter::Linear;
     sd.coverage = true;
+    sd.sdf = metrics.sdf_spread > 0;
     sd.debug_name = debug_name;
     fs.set = sets_.create(sd);
     if (!fs.set.valid()) {
@@ -335,6 +354,110 @@ void Renderer::record_3d(rhi::CommandBuffer& cmd, const Scene3D& scene, rhi::Tex
     forward_.record(cmd, scene, target);
 }
 
+void Renderer::record_3d(rhi::CommandBuffer& cmd, const Scene3D& scene, rhi::TextureHandle target, const Forward3D::ViewOutput& out) {
+    MCE_ASSERT_MSG(forward_.initialized(), "record_3d before init_3d");
+    if (!forward_.initialized()) return;
+    if (!out.linear_output || out.slot >= Forward3D::kMaxViews) {
+        forward_.record(cmd, scene, target, out);
+        return;
+    }
+    // A drawn frame holds its top row at v = 1: draw it into the slot's staging, then copy it into
+    // the rect through a v-flipped region with clip-space y mirrored, so the render texture reads
+    // like uploaded art (top row at v = 0).
+    const rhi::Extent2D size = scene.view().viewport;
+    Staging& st = staging_[out.slot];
+    if (st.texture.is_null() || !(st.size == size)) {
+        release_staging(out.slot);
+        rhi::TextureDesc d;
+        d.size = size;
+        d.format = rhi::TextureFormat::RGBA16F;
+        d.usage = rhi::TextureUsage::SampledColorTarget;
+        d.dimension = rhi::TextureDimension::Tex2DArray;
+        d.debug_name = "mce.view_staging";
+        st.texture = device_->create_texture(d);
+        if (st.texture.is_null()) return;
+        st.size = size;
+        st.key = textures_.allocate_key();
+        textures_.adopt(st.key, 1, st.texture);
+        const SpriteRegion flipped{0, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f, 1.0f};
+        SpriteSetDesc sd;
+        sd.texture_key = st.key;
+        sd.regions = Span<const SpriteRegion>(&flipped, 1);
+        sd.debug_name = "mce.view_staging";
+        st.set = sets_.create(sd);
+    }
+    Forward3D::ViewOutput inner = out;
+    inner.rect = {};
+    forward_.record(cmd, scene, st.texture, inner);
+
+    Camera2D cam;  // fits the 1 m sprite to the rect exactly
+    cam.fit_width = 1.0f;
+    cam.fit_height = static_cast<f32>(size.height) / static_cast<f32>(size.width);
+    SpriteBatch batch(sets_, mem::has_frame_arena() ? mem::frame() : mem::heap());
+    View2D view = compute_view_2d(cam, size);
+    // Drawing lands top-at-v-1 too: the quad's own clip-space y is mirrored, so the copy (a
+    // second flip) reads upright.
+    for (auto& col : view.view_proj.c) col[1] = -col[1];
+    batch.begin(view);
+    SpriteInstance s;
+    s.set = st.set;
+    s.scale = {1.0f, cam.fit_height};
+    batch.add(s);
+    batch.build();
+    rhi::PassAttachment c;
+    c.texture = target;
+    c.load = rhi::LoadOp::Load;
+    rhi::RenderPassDesc p;
+    p.colors = Span<const rhi::PassAttachment>(&c, 1);
+    p.viewport = out.rect;
+    p.debug_name = "mce.view_upright";
+    cmd.begin_pass(p);
+    record_2d(cmd, batch, true);
+    cmd.end_pass();
+}
+
+void Renderer::release_staging(u32 slot) {
+    Staging& st = staging_[slot];
+    if (st.set.valid()) sets_.destroy(st.set);
+    if (st.key != 0) textures_.release(st.key);  // destroys the texture past the frames in flight
+    st = {};
+}
+
+u32 Renderer::view_slot(u64 key) {
+    for (u32 i = 0; i < Forward3D::kMaxViews; ++i) {
+        if (view_slots_[i].held && view_slots_[i].key == key) {
+            view_slots_[i].asked = true;
+            return i;
+        }
+    }
+    for (u32 i = 0; i < Forward3D::kMaxViews; ++i) {
+        if (view_slots_[i].held) continue;
+        view_slots_[i] = {key, true, true};
+        return i;
+    }
+    return ~0u;
+}
+
+void Renderer::end_views() {
+    for (u32 i = 0; i < Forward3D::kMaxViews; ++i) {
+        ViewSlot& v = view_slots_[i];
+        if (v.held && !v.asked) {
+            if (i > 0) forward_.release_view(i);
+            release_staging(i);
+            v = {};
+        }
+        v.asked = false;
+    }
+}
+
+void Renderer::release_views() {
+    for (u32 i = 0; i < Forward3D::kMaxViews; ++i) {
+        if (i > 0 && view_slots_[i].held) forward_.release_view(i);
+        release_staging(i);
+        view_slots_[i] = {};
+    }
+}
+
 void make_identity_lut(Array<u8>& out) {
     out.resize(usize(kLutSize) * kLutSize * kLutSize * 4);
     for (u32 y = 0; y < kLutSize; ++y)
@@ -358,10 +481,12 @@ void Renderer::record_post_2d(rhi::CommandBuffer& cmd, rhi::TextureHandle source
     pass.debug_name = "post2d";
     cmd.begin_pass(pass);
     PostU pu{};
-    pu.enable = {post.vignette ? 1.0f : 0.0f, post.color_grade ? 1.0f : 0.0f, post.chromatic_aberration ? 1.0f : 0.0f, 0.0f};
+    const f32 cvd_strength = math::clamp(post.color_vision_strength, 0.0f, 1.0f);
+    const f32 cvd = cvd_strength > 0.0f ? static_cast<f32>(post.color_vision) : 0.0f;
+    pu.enable = {post.vignette ? 1.0f : 0.0f, post.color_grade ? 1.0f : 0.0f, post.chromatic_aberration ? 1.0f : 0.0f, cvd};
     pu.vignette = {math::clamp(post.vignette_intensity, 0.0f, 1.0f), post.vignette_radius, math::max(post.vignette_softness, 1e-3f),
                    size.height ? static_cast<f32>(size.width) / static_cast<f32>(size.height) : 1.0f};
-    pu.grade = {math::clamp(post.lut_strength, 0.0f, 1.0f), 0.0f, post.aberration, 0.0f};
+    pu.grade = {math::clamp(post.lut_strength, 0.0f, 1.0f), cvd_strength, post.aberration, 0.0f};
     cmd.bind_pipeline(post_2d_);
     cmd.set_uniforms(rhi::bank::kPass, rhi::as_bytes(pu));
     cmd.bind_texture(rhi::bank::kAtlasArray, source, linear_sampler_);
@@ -370,7 +495,7 @@ void Renderer::record_post_2d(rhi::CommandBuffer& cmd, rhi::TextureHandle source
     cmd.end_pass();
 }
 
-void Renderer::record_2d(rhi::CommandBuffer& cmd, const SpriteBatch& batch) {
+void Renderer::record_2d(rhi::CommandBuffer& cmd, const SpriteBatch& batch, bool linear_output) {
     MCE_ASSERT_MSG(batch.built(), "record_2d: batch not built");
     MCE_ASSERT_MSG(cmd.in_pass(), "record_2d: no open pass");
     if (!batch.built() || batch.groups().empty()) return;
@@ -378,7 +503,7 @@ void Renderer::record_2d(rhi::CommandBuffer& cmd, const SpriteBatch& batch) {
     cmd.push_debug_scope("sprites");
     FrameU fu;
     fu.view_proj = batch.view().view_proj;
-    fu.params[0] = desc_.encode_srgb_output ? 1.0f : 0.0f;
+    fu.params[0] = desc_.encode_srgb_output && !linear_output ? 1.0f : 0.0f;
     fu.params[1] = fu.params[2] = fu.params[3] = 0.0f;
     cmd.set_uniforms(rhi::bank::kFrame, rhi::as_bytes(fu));
     const Lights2D& lights = batch.lights();

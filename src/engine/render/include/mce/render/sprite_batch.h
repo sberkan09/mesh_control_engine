@@ -28,6 +28,7 @@ struct SpriteSetDesc {
     f32 pixels_per_meter = 48.0f;       // art density (rendering-2d §9)
     rhi::Filter filter = rhi::Filter::Nearest;  // pixel art default: point sampling, no mips
     bool coverage = false;              // font atlas: R8 coverage sampled as alpha
+    bool sdf = false;                   // coverage set whose R8 is a distance field (128 = edge)
     // Lit sets (FR-R2D-090): `normal_key` is the TextureStore key of a tangent-space normal map laid
     // out like the atlas (same layers, same regions). +X right, +Y up, +Z out of the screen.
     bool lit = false;
@@ -50,6 +51,7 @@ public:
     u32 texture_key(SpriteSetId id) const { return sets_[id.value].texture_key; }
     rhi::Filter filter(SpriteSetId id) const { return sets_[id.value].filter; }
     bool coverage(SpriteSetId id) const { return sets_[id.value].coverage; }
+    bool sdf(SpriteSetId id) const { return sets_[id.value].sdf; }
     u32 normal_key(SpriteSetId id) const { return sets_[id.value].normal_key; }
     bool lit(SpriteSetId id) const { return sets_[id.value].lit; }
     f32 pixels_per_meter(SpriteSetId id) const { return sets_[id.value].pixels_per_meter; }
@@ -64,6 +66,7 @@ private:
         f32 pixels_per_meter = 48.0f;
         rhi::Filter filter = rhi::Filter::Nearest;
         bool coverage = false;
+        bool sdf = false;
         bool alive = false;
         bool lit = false;
         u32 normal_key = 0;
@@ -119,6 +122,11 @@ ResultV bake_tilemap(const TilemapDesc& desc, const SpriteSets& sets, TilemapBak
 
 // Where a text layout lands: pixel space is scaled by `units_per_pixel` and, unless y_down,
 // flipped into the Y-up world. `origin` is the top-left of the layout box.
+//
+// A look for the text (M-UI-DATA step 4): `shadow_px` != 0 draws the glyphs once more in
+// `shadow_color` at that offset (layout pixels, +y down) under the text; `outline_px` > 0 draws
+// them eight more times in `outline_color`, `outline_px` away in each compass direction, between
+// the shadow and the fill. All copies share the text's sort key, so they stay in submission order.
 struct TextPlacement {
     math::vec2 origin;
     f32 units_per_pixel = 1.0f;  // 1 for the screen view; 1/ppm for world-space labels
@@ -129,6 +137,10 @@ struct TextPlacement {
     SpriteBlend blend = SpriteBlend::Alpha;
     // Glyph parts outside this box (view units) are cut off, their uvs cut to match (scroll views).
     const math::aabb2* clip = nullptr;
+    math::Color outline_color = math::Color::black();
+    f32 outline_px = 0.0f;
+    math::Color shadow_color{0.0f, 0.0f, 0.0f, 0.6f};
+    math::vec2 shadow_px{};
 };
 
 // An axis-aligned quad showing part of a region (UI panels, 9-slice pieces). `uv` is the part of
@@ -146,10 +158,33 @@ struct RectQuad {
     const math::aabb2* clip = nullptr;
 };
 
+// A textured triangle (skinned 2D meshes, M-ANIM2D 3). Positions are in view units like a sprite's;
+// `uv` is 0..1 across the region (v = 0 at the region's top) and each vertex has its own tint. It
+// is drawn as a degenerate quad (v3 = v2) in the same vertex stream and draw groups as sprites, so
+// every backend draws it with no extra path. On a lit set, `rotation` and `flip_x` / `flip_y`
+// turn its normals as they do a sprite's.
+struct SpriteTriangle {
+    struct Vertex {
+        math::vec2 position;
+        math::vec2 uv;
+        math::Color tint = math::Color::white();
+    };
+    SpriteSetId set;
+    u32 region = 0;
+    Vertex v[3];
+    i16 sort_layer = 0;
+    i32 sort_order = 0;
+    SpriteBlend blend = SpriteBlend::Alpha;
+    f32 rotation = 0.0f;
+    bool flip_x = false;
+    bool flip_y = false;
+};
+
 struct BatchStats {
     u32 submitted = 0;  // sprites + glyphs + tilemap chunks offered
     u32 culled = 0;
-    u32 quads = 0;      // dynamic quads written this frame
+    u32 quads = 0;      // dynamic quads written this frame (a triangle counts as one)
+    u32 triangles = 0;  // triangles queued (each a degenerate quad)
     u32 tile_quads = 0; // static tile quads drawn
     u32 groups = 0;     // = MDI submits
     u32 commands = 0;   // indirect commands across all groups
@@ -185,6 +220,8 @@ public:
     void reserve(usize quads);
     void add(const SpriteInstance& sprite);
     void add_rect(const RectQuad& quad);
+    // One triangle; culled when its bounds miss the view. Equal sort keys keep submission order.
+    void add_triangle(const SpriteTriangle& tri);
     void add_text(const Font& font, const TextLayout& layout, const TextPlacement& placement);
     // Culls the layer's chunks against the view and queues the visible ones as one item. `offset`
     // translates the baked layer at draw time (parallax) without re-baking it.

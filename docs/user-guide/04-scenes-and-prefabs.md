@@ -54,7 +54,7 @@ How values are spelled, by field kind:
 | asset reference | `"guid:<uuid>"` or `null` |
 | entity reference | `"$<index>"` into this file's `entities` array, or `null` |
 | nested struct | an object, `{"type": "Circle", "radius": 0.3}` |
-| fixed array | an array of exactly `count` elements |
+| fixed array | an array of exactly `count` elements, all of them: `CameraRail3D.points`, `TimelinePlayer.bindings` and `Blackboard.entities` are 8 long however many are used, and a shorter array is the error "expected an array of 8 elements" |
 
 Omitted fields keep their C++ defaults, which is why `"RigidBody2D": {}` is a valid static body.
 `Transient` fields must not appear. Component names are the unqualified C++ names
@@ -74,7 +74,7 @@ will use most:
 | `ChildOf` | here | parent entity; the engine composes `WorldTransform` |
 | `Sprite`, `TextLabel`, `Camera2DComponent`, `Parallax`, `Light2D`, `Post2DComponent`, `TilemapLayer`, `ParticleEmitter` | 7 | the 2D drawing kit |
 | `RigidBody2D`, `Collider2D`, `CharacterController2D` | 9 | 2D physics |
-| `AudioSource`, `AudioSpatial`, `AudioListener` | 10 | sound |
+| `AudioSource`, `AudioSpatial`, `AudioListener`, `AudioListenerMix`, `AudioBusEffects`, `AudioReverb`, `AudioLimiter`, `AudioDuck`, `AudioSnapshot`, `AudioOcclusion`, `AudioDoppler` | 10 | sound and its mix |
 | `PathAgent` | 7 | walks to a target around walls (grid pathfinding) |
 | `SequencePlayer` | 13 | scripted action lists |
 | `SaveKey` | 13 | stable identity for save games |
@@ -97,8 +97,10 @@ read-only `WorldTransform` every tick after the fixed update. Rules:
 - A `ChildOf` that would form a cycle is rejected; the entity stays a root.
 - In 2D, a bodied child (one with `RigidBody2D`) is placed by physics, not by its parent, during
   play. Keep physics bodies as roots or make them kinematic and move them yourself.
-- Systems that read `WorldTransform` must run after `transform_propagate` in `FixedUpdate_Post`
-  (chapter 6).
+- `WorldTransform` is propagated twice in `FixedUpdate_Post`: `transform_propagate_early` runs
+  first, so every Post system sees this tick's moves, and `transform_propagate` runs where the
+  hierarchy was installed to catch what Post systems moved. Systems in earlier phases read last
+  tick's world poses (chapter 6).
 
 ## 4.4 Entity references
 
@@ -113,12 +115,21 @@ containing scene are resolved after flattening (section 4.6).
 ## 4.5 Several scenes
 
 A project can hold any number of `.mcscene` files. `start_scene` in the `.mceproj` names the one the
-game starts with; `-scene scenes/other.mcscene` (or its GUID) plays another. There is no built-in
-scene switching at run time yet: a game that needs several levels either keeps them in one scene
-and moves the player between areas, or loads the next scene from code (`scene::load` with a GUID
-the game stores on a component) after destroying the old entities. The samples take the first
-route. The editor opens one document at a time. A large world can instead stream its areas in
-and out around the player (section 4.8).
+game starts with; `-scene scenes/other.mcscene` (or its GUID) plays another. The game moves between
+them at run time with one call from any system (section 6.10):
+
+```cpp
+scene::request_change(f.world(), "scenes/level2.mcscene");   // or "guid:<uuid>", or a Guid
+```
+
+After that tick the host (`mce_player`, the editor's play mode and every MCP run) destroys every
+entity, loads the target scene and runs the Startup phase again. World resources stay, so a score
+or a lives count kept in a resource carries over. A title screen, levels and win and lose screens
+are simply separate scenes. Scenes may name each other in a loop (title, level, win, title): a
+reference to another scene, in a string field or an `AssetRef<asset::Scene>`, is a link and never
+a cook dependency. A `.mctest` checks where the run ended up with `{"scene": "scenes/win.mcscene"}`
+(section 14). The editor opens one document at a time. A large world can instead stream its areas
+in and out around the player (section 4.8).
 
 ## 4.6 Prefabs
 
@@ -164,9 +175,16 @@ runtime never sees a prefab, only rows. Editing a prefab asset re-cooks every sc
   every instance (entity references are not applied, since they name this scene's entities).
 - Open a prefab asset (double-click or "Open prefab") to edit it like a scene; Save re-cooks its
   users and the instances in your scene follow on hot reload.
-- To make a **new** prefab, write the `.mcprefab` file (copy the entities out of a scene and set
-  the format and a fresh GUID, or ask an MCP agent to do it with `scene_new` and `scene_save`),
-  then "Rescan assets". The editor has no "save selection as prefab" command yet.
+- To make a **new** prefab, right-click an entity in the Hierarchy and pick **Save as Prefab**: the
+  entity and its children are written to `prefabs/<name>.mcprefab` (the root first, with an
+  identity transform; references that leave the subtree are cleared), cooked, and replaced in the
+  scene by an instance at the same place. One undo step brings the entities back (the file stays).
+
+**Over MCP** (chapter 14): `prefab_create_from {"entity": "Grunt", "path": "prefabs/grunt.mcprefab"}`
+does the same; `entity_create {"name": "Grunt B", "prefab": "guid:...", "components":
+{"LocalTransform": {"position": [4, 0, 0]}, "Health": {"hp": 5}}}` places an instance whose
+components override the prefab root; `prefab_apply` and `prefab_revert` are the Inspector's two
+buttons; and `scene_open` / `scene_save` take a `.mcprefab` path to edit the prefab itself.
 
 **At run time.** `ecs::instantiate` spawns a cooked prefab from code with a replica count, a parent
 and typed overrides (`PrefabOverride::of("Health.hp", 99.0f)`), which is how a game spawns enemies,
@@ -212,6 +230,43 @@ reads `SceneChunkStatus` (`Unloaded`, `Loading`, `Loaded`, `Failed`) to know whe
 These components are not in `mce/gameplay.h`: a game module that touches them adds
 `#include <mce/scene/streaming.h>`.
 Save games do not track areas yet, so keep `SaveKey` entities in the base scene.
+
+A world several kilometres across loses float precision far from its origin (shaking models,
+jittery contacts). Add `FloatingOrigin3D` to one base-scene entity and the stream pump moves the whole
+world back near zero whenever the focus gets farther than `threshold` metres (default 1024) from it,
+in whole steps of `snap` metres (default 256):
+
+```json
+{ "name": "World", "components": { "FloatingOrigin3D": { "threshold": 1024, "snap": 256 } } }
+```
+
+Keep authoring areas in world coordinates: an area that loads after a move is placed by the engine.
+Physics bodies, characters, joints, navigation and the camera follow the move, and the frame after it
+renders as a camera cut. Game code that keeps world positions outside components (a list of waypoints
+in a resource, for example) either marks the field `WorldPoint` in its `MCE_COMPONENT` or registers
+`ecs::on_origin_shift`; `ecs::to_absolute` / `to_local` (`mce/ecs/origin.h`) convert to and from the
+fixed world frame.
+
+An area that is not loaded draws nothing by default, so far areas leave holes on the skyline. Give the area's
+`SceneChunk` entity a `ChunkLod3D` whose `proxy` is a cheap mesh of the area (an HLOD bake: a `.mchlod` file,
+the area's static meshes merged into one) and that mesh stands in while the area is out, at the chunk entity's
+position (section 8, the `ChunkLod3D` row). MCP's `hlod_bake` (chapter 14) makes the proxies: for every
+`SceneChunk` it merges the area scene's visible static meshes into `assets/hlod/<scene>/chunk_<id>.mchlod` and points
+the chunk's `ChunkLod3D.proxy` at it (adding the component); save the scene to keep that. Meshes smaller than
+`min_size` metres (default 1) are left out, and the same scene bakes byte-identical. The bake's sidecar asks the cook
+for two simplified far levels (`"lod_levels": 2`, as for a glTF) where the sources brought no levels of their own, so a
+distant proxy draws a fraction of its triangles; edit the sidecar's `lod_levels`, `lod_ratio` and `lod_error` to
+change that (0 keeps the proxy as baked).
+
+Past a few hundred metres even the proxy is more than the eye needs. `hlod_bake` with `impostor: true` also bakes an
+impostor per chunk: every root entity of the area (a building and its children) becomes a box whose four sides and top
+carry a picture of it taken from that side, and tall, thin groups such as trees and poles become two crossed cards. The
+pictures are rendered on the CPU from the cooked meshes and textures (base colour and tint, no lighting: the box is lit
+like any mesh) into one atlas, `chunk_<id>_far.png`, next to the mesh `chunk_<id>_far.mchlod`, and the chunk's
+`ChunkLod3D.impostor` points at the mesh, so beyond `impostor_distance` the chunk draws a handful of quads.
+`texels_per_metre` (default 4, at most 128 texels per side) sets their sharpness. Blended and transmissive materials
+are left out, as in the proxy; a texture the CPU cannot read (ASTC, half-float) is drawn white and counted in
+`untextured`.
 
 `mce_player`, play-in-editor and the MCP headless run stream with no game code. The windowed
 player reads area files on a background thread and instantiates at most one area per tick; headless

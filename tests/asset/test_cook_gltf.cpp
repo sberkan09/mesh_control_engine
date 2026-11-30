@@ -350,6 +350,47 @@ TEST_CASE("gltf: import scale applies to the root nodes and their animation trac
     CHECK(m.keys[tr.values_offset + 3 + 1] == doctest::Approx(1.5f));
 }
 
+TEST_CASE("gltf: KHR_materials clearcoat, sheen, anisotropy, transmission and ior factors reach the submesh") {
+    const Fixture f = build_buffer();
+    std::string j = json_doc(f, embedded_buffer(f));
+    const std::string from = "\"doubleSided\":true}";
+    const size_t at = j.find(from);
+    REQUIRE(at != std::string::npos);
+    j.replace(at, from.size(),
+              "\"doubleSided\":true,\"extensions\":{\"KHR_materials_clearcoat\":{\"clearcoatFactor\":0.8,\"clearcoatRoughnessFactor\":0.2,"
+              "\"clearcoatTexture\":{\"index\":0}},\"KHR_materials_sheen\":{\"sheenColorFactor\":[0.3,0.2,0.1],\"sheenRoughnessFactor\":0.4},"
+              "\"KHR_materials_anisotropy\":{\"anisotropyStrength\":0.6,\"anisotropyRotation\":0.5},"
+              "\"KHR_materials_transmission\":{\"transmissionFactor\":1},\"KHR_materials_ior\":{\"ior\":1.45}}}");
+    const std::string root = make_project("gltf_material_ext", j, false);
+    CookService svc;
+    const CookReport r = svc.cook(root.c_str(), CookOptions{});
+    INFO(diag_text(r));
+    REQUIRE(r.ok());
+    CHECK(diag_text(r).find("texture is not imported") != std::string::npos);  // the clearcoat texture
+    const std::vector<byte> a = cooked_mesh(root, kGltfGuid);
+    const MeshView m = MeshView::read(Span<const byte>(a.data(), a.size())).value();
+    REQUIRE(m.materials.size() == m.submeshes.size());
+    const MaterialExt e = m.material_ext(0);
+    CHECK(e.clearcoat == doctest::Approx(0.8f));
+    CHECK(e.clearcoat_roughness == doctest::Approx(0.2f));
+    CHECK(e.sheen_color[0] == doctest::Approx(0.3f));
+    CHECK(e.sheen_roughness == doctest::Approx(0.4f));
+    CHECK(e.anisotropy == doctest::Approx(0.6f));
+    CHECK(e.anisotropy_rotation == doctest::Approx(0.5f));
+    CHECK(e.transmission == doctest::Approx(1.0f));
+    CHECK(e.ior == doctest::Approx(1.45f));
+    CHECK_FALSE(m.material_ext(1).any());  // the triangle has no material
+
+    // Without the extensions the mesh carries no table (and reads all zero).
+    const std::string plain = make_project("gltf_material_plain", json_doc(f, embedded_buffer(f)), false);
+    REQUIRE(svc.cook(plain.c_str(), CookOptions{}).ok());
+    const std::vector<byte> b = cooked_mesh(plain, kGltfGuid);
+    const MeshView pm = MeshView::read(Span<const byte>(b.data(), b.size())).value();
+    CHECK(pm.materials.empty());
+    CHECK((pm.header->flags & MeshFlags::Materials) == 0);
+    CHECK_FALSE(pm.material_ext(0).any());
+}
+
 TEST_CASE("gltf: normal, metallic-roughness, occlusion and emissive maps; CUBICSPLINE tracks") {
     Fixture f = build_buffer();
     // Cubic translation keys for node 1 at t = 0, 2: {in, value, out} per key.
@@ -617,6 +658,145 @@ TEST_CASE("gltf: skins import joints, inverse binds, 4 unorm8 influences and per
     CHECK(m.header->bounds_min[0] == doctest::Approx(-0.2f).epsilon(1e-3));
 }
 
+TEST_CASE("gltf: MeshView refuses a forged skin table instead of reading past it") {
+    const std::string root = make_project("gltf_skin_forged", skinned_doc(), false);
+    CookService svc;
+    REQUIRE(svc.cook(root.c_str(), CookOptions{}).ok());
+    const std::vector<byte> good = cooked_mesh(root, kGltfGuid);
+    REQUIRE(MeshView::read(Span<const byte>(good.data(), good.size())).has_value());
+
+    MeshHeader h;
+    std::memcpy(&h, good.data(), sizeof(h));
+    MeshSkinHeader sh;
+    std::memcpy(&sh, good.data() + h.skin_offset, sizeof(sh));
+    auto refused = [](const std::vector<byte>& b) {
+        return !MeshView::read(Span<const byte>(b.data(), b.size())).has_value();
+    };
+
+    SUBCASE("a skin claiming 257 joints, one more than a u8 index reaches") {
+        std::vector<byte> a = good;
+        MeshSkin sk;
+        std::memcpy(&sk, a.data() + sh.skins_offset, sizeof(sk));
+        sk.joint_count = kMaxSkinJoints + 1;
+        std::memcpy(a.data() + sh.skins_offset, &sk, sizeof(sk));
+        CHECK(refused(a));
+    }
+    SUBCASE("a skin whose joints run past the joint table") {
+        std::vector<byte> a = good;
+        MeshSkin sk;
+        std::memcpy(&sk, a.data() + sh.skins_offset, sizeof(sk));
+        sk.first_joint = 0xFFFFFFFFu;
+        std::memcpy(a.data() + sh.skins_offset, &sk, sizeof(sk));
+        CHECK(refused(a));
+    }
+    SUBCASE("a joint naming a node that does not exist") {
+        std::vector<byte> a = good;
+        MeshJoint mj;
+        std::memcpy(&mj, a.data() + sh.joints_offset, sizeof(mj));
+        mj.node = h.node_count;
+        std::memcpy(a.data() + sh.joints_offset, &mj, sizeof(mj));
+        CHECK(refused(a));
+    }
+    SUBCASE("a submesh pointing at a skin that does not exist") {
+        std::vector<byte> a = good;
+        const i32 k = static_cast<i32>(sh.skin_count);
+        std::memcpy(a.data() + sh.submesh_skins_offset, &k, sizeof(k));
+        CHECK(refused(a));
+    }
+    SUBCASE("a vertex weighted to a joint its skin does not have") {
+        std::vector<byte> a = good;
+        MeshSkinVertex sv;
+        std::memcpy(&sv, a.data() + sh.vertices_offset, sizeof(sv));
+        sv.joints[3] = 255;
+        std::memcpy(a.data() + sh.vertices_offset, &sv, sizeof(sv));
+        CHECK(refused(a));
+    }
+    SUBCASE("a skin header with no skins, or more vertices than the mesh has") {
+        std::vector<byte> a = good;
+        MeshSkinHeader bad = sh;
+        bad.skin_count = 0;
+        std::memcpy(a.data() + h.skin_offset, &bad, sizeof(bad));
+        CHECK(refused(a));
+        bad = sh;
+        bad.vertex_count = h.vertex_count + 1;
+        std::memcpy(a.data() + h.skin_offset, &bad, sizeof(bad));
+        CHECK(refused(a));
+    }
+    SUBCASE("a skin table offset past the end of the payload, or a skin offset that is not aligned") {
+        std::vector<byte> a = good;
+        MeshSkinHeader bad = sh;
+        bad.joints_offset = a.size();
+        std::memcpy(a.data() + h.skin_offset, &bad, sizeof(bad));
+        CHECK(refused(a));
+        MeshHeader hh = h;
+        hh.skin_offset += 4;
+        std::memcpy(a.data(), &hh, sizeof(hh));
+        CHECK(refused(a));
+    }
+    SUBCASE("the payload cut anywhere inside the skin tables") {
+        u64 tables_end = sh.skins_offset + u64(sh.skin_count) * sizeof(MeshSkin);
+        tables_end = std::max<u64>(tables_end, sh.joints_offset + u64(sh.joint_count) * sizeof(MeshJoint));
+        tables_end = std::max<u64>(tables_end, sh.vertices_offset + u64(sh.vertex_count) * sizeof(MeshSkinVertex));
+        tables_end = std::max<u64>(tables_end, sh.submesh_skins_offset + u64(sh.submesh_count) * sizeof(i32));
+        for (usize cut = static_cast<usize>(h.skin_offset); cut < static_cast<usize>(tables_end); cut += 7) {
+            const std::vector<byte> a(good.begin(), good.begin() + static_cast<std::ptrdiff_t>(cut));
+            CHECK(refused(a));
+        }
+    }
+}
+
+TEST_CASE("gltf: the sidecar's ragdoll overrides land on the named bones; bad ones fail") {
+    CookService svc;
+    SUBCASE("overrides per bone, the Ragdoll flag and minor") {
+        const std::string root = make_project("gltf_ragdoll", skinned_doc(), false);
+        write_file(root + "/assets/models/crate.gltf.mceasset",
+                   sidecar(kGltfGuid, "gltf",
+                           "{ \"ragdoll\": { \"hip\": { \"radius\": 0.12, \"mass\": 2 }, "
+                           "\"knee\": { \"exclude\": true, \"swing\": 30, \"twist\": 10 } } }"));
+        const CookReport r = svc.cook(root.c_str(), CookOptions{});
+        INFO(diag_text(r));
+        REQUIRE(r.ok());
+        const std::vector<byte> a = cooked_mesh(root, kGltfGuid);
+        const MeshView m = MeshView::read(Span<const byte>(a.data(), a.size())).value();
+        CHECK((m.header->flags & MeshFlags::Ragdoll) != 0);
+        REQUIRE(m.joints.size() == 2);
+        CHECK(m.joints[0].ragdoll_flags == (MeshRagdoll::Radius | MeshRagdoll::Mass));
+        CHECK(m.joints[0].ragdoll_radius == doctest::Approx(0.12f));
+        CHECK(m.joints[0].ragdoll_mass == doctest::Approx(2.0f));
+        CHECK(m.joints[1].ragdoll_flags == (MeshRagdoll::Exclude | MeshRagdoll::Swing | MeshRagdoll::Twist));
+        CHECK(m.joints[1].ragdoll_swing == doctest::Approx(30.0f));
+        CHECK(m.joints[1].ragdoll_twist == doctest::Approx(10.0f));
+    }
+    SUBCASE("without overrides the mesh keeps the plain skinned layout") {
+        const std::string root = make_project("gltf_ragdoll_none", skinned_doc(), false);
+        write_file(root + "/assets/models/crate.gltf.mceasset", sidecar(kGltfGuid, "gltf", "{ \"ragdoll\": {} }"));
+        const CookReport r = svc.cook(root.c_str(), CookOptions{});
+        REQUIRE(r.ok());
+        const std::vector<byte> a = cooked_mesh(root, kGltfGuid);
+        const MeshView m = MeshView::read(Span<const byte>(a.data(), a.size())).value();
+        CHECK((m.header->flags & MeshFlags::Ragdoll) == 0);
+        CHECK(m.joints[0].ragdoll_flags == 0);
+    }
+    SUBCASE("an unknown bone, a bad value, both exclude and include, an unknown key") {
+        const char* cases[][2] = {
+            {"{ \"ragdoll\": { \"elbow\": { \"radius\": 0.1 } } }", "'ragdoll' bone 'elbow' is not a joint of the mesh's skins"},
+            {"{ \"ragdoll\": { \"hip\": { \"swing\": 200 } } }", "'ragdoll' bone 'hip': radius and mass must be >= 0"},
+            {"{ \"ragdoll\": { \"hip\": { \"exclude\": true, \"include\": true } } }", "'exclude' and 'include' both set"},
+            {"{ \"ragdoll\": { \"hip\": 3 } }", "'ragdoll' bone 'hip' must be an object"},
+            {"{ \"ragdoll\": { \"hip\": { \"stiff\": 1 } } }", "stiff"},
+        };
+        u32 i = 0;
+        for (const auto& c : cases) {
+            const std::string root = make_project(("gltf_ragdoll_bad" + std::to_string(i++)).c_str(), skinned_doc(), false);
+            write_file(root + "/assets/models/crate.gltf.mceasset", sidecar(kGltfGuid, "gltf", c[0]));
+            const CookReport r = svc.cook(root.c_str(), CookOptions{});
+            INFO(c[0]);
+            INFO(diag_text(r));
+            CHECK(has_error(r, c[1]));
+        }
+    }
+}
+
 TEST_CASE("gltf: skinning is optional per asset; bad skins fail with the JSON pointer") {
     CookService svc;
     SUBCASE("sidecar skinning: false imports the same file as a static mesh") {
@@ -645,5 +825,137 @@ TEST_CASE("gltf: skinning is optional per asset; bad skins fail with the JSON po
         const std::string root = make_project("gltf_skin_node", j, false);
         const CookReport r = svc.cook(root.c_str(), CookOptions{});
         CHECK(has_error(r, "/skins/0: skin joint is not a node of the imported scene"));
+    }
+    SUBCASE("a skin needs 1..256 joints (kMaxSkinJoints): 0 and 257 are refused, 256 passes that check") {
+        auto with_joints = [&](const char* dir, u32 count) {
+            std::string list = "\"joints\":[";
+            for (u32 i = 0; i < count; ++i) list += (i ? ",1" : "1");
+            list += "]";
+            std::string j = skinned_doc();
+            const std::string from = "\"joints\":[1,2]";
+            j.replace(j.find(from), from.size(), list);
+            const std::string root = make_project(dir, j, false);
+            return svc.cook(root.c_str(), CookOptions{});
+        };
+        CHECK(has_error(with_joints("gltf_skin_j0", 0), "a skin needs 1..256 joints, this one has 0"));
+        CHECK(has_error(with_joints("gltf_skin_j257", 257), "a skin needs 1..256 joints, this one has 257"));
+        // 256 joints get past the count check; the file is still refused further on (repeated joint, short bind table).
+        const CookReport r256 = with_joints("gltf_skin_j256", 256);
+        CHECK_FALSE(has_error(r256, "a skin needs 1..256 joints"));
+    }
+}
+
+namespace {
+
+constexpr const char* kLibGuid = "6a1d9c58-0f4b-4b8e-9d1b-1c2a3b4c5d11";
+constexpr const char* kLib2Guid = "6a1d9c58-0f4b-4b8e-9d1b-1c2a3b4c5d12";
+
+// A glTF with a skeleton and no mesh: the nodes `names`, one clip `clip` of `duration` seconds turning the first bone
+// and (when `extra_bone`) moving a bone the character lacks.
+std::string library_doc(const char* clip, float duration, bool extra_bone, const char* first_bone = "hip") {
+    std::string bin;
+    put_f32(bin, 0.0f);
+    put_f32(bin, duration);  // times
+    for (float x : {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.70710678f, 0.0f, 0.70710678f}) put_f32(bin, x);  // rotations
+    for (float x : {0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f}) put_f32(bin, x);                             // translations
+    std::string s = "{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"byteLength\":" + std::to_string(bin.size()) +
+                    ",\"uri\":\"data:application/octet-stream;base64," + base64(bin) + "\"}],";
+    s += "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":8},{\"buffer\":0,\"byteOffset\":8,\"byteLength\":32},"
+         "{\"buffer\":0,\"byteOffset\":40,\"byteLength\":24}],";
+    s += "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":2,\"type\":\"SCALAR\"},"
+         "{\"bufferView\":1,\"componentType\":5126,\"count\":2,\"type\":\"VEC4\"},"
+         "{\"bufferView\":2,\"componentType\":5126,\"count\":2,\"type\":\"VEC3\"}],";
+    s += "\"nodes\":[{\"name\":\"armature\",\"children\":[1,2,3]},{\"name\":\"" + std::string(first_bone) +
+         "\"},{\"name\":\"knee\"},{\"name\":\"ik_target\"}],\"scenes\":[{\"nodes\":[0]}],\"scene\":0,";
+    s += "\"animations\":[{\"name\":\"" + std::string(clip) +
+         "\",\"samplers\":[{\"input\":0,\"output\":1},{\"input\":0,\"output\":2}],\"channels\":[{\"sampler\":0,\"target\":{"
+         "\"node\":1,\"path\":\"rotation\"}}" +
+         std::string(extra_bone ? ",{\"sampler\":1,\"target\":{\"node\":3,\"path\":\"translation\"}}" : "") + "]}]}";
+    return s;
+}
+
+std::string clip_name(const MeshView& m, const MeshClip& c) {
+    return std::string(m.strings.data() + c.name_offset, c.name_size);
+}
+
+}  // namespace
+
+TEST_CASE("gltf: a sidecar's animations_from plays a shared library's clips on the mesh by bone name") {
+    CookService svc;
+    SUBCASE("clips bind to the mesh's nodes; bones it lacks are skipped with one warning") {
+        const std::string root = make_project("gltf_library", skinned_doc(), false);
+        write_file(root + "/assets/models/lib.gltf", library_doc("wave", 2.0f, true));
+        write_file(root + "/assets/models/lib.gltf.mceasset", sidecar(kLibGuid, "gltf"));
+        write_file(root + "/assets/models/crate.gltf.mceasset",
+                   sidecar(kGltfGuid, "gltf", "{ \"animations_from\": [\"models/lib.gltf\"] }"));
+        const CookReport r = svc.cook(root.c_str(), CookOptions{});
+        INFO(diag_text(r));
+        REQUIRE(r.ok());
+        CHECK(diag_text(r).find("1 channel of assets/models/lib.gltf target bones this mesh lacks") != std::string::npos);
+        const std::vector<byte> a = cooked_mesh(root, kGltfGuid);
+        const MeshView m = MeshView::read(Span<const byte>(a.data(), a.size())).value();
+        REQUIRE(m.clips.size() == 1);
+        CHECK(clip_name(m, m.clips[0]) == "wave");
+        CHECK(m.clips[0].duration == doctest::Approx(2.0f));
+        REQUIRE(m.clips[0].channel_count == 1);
+        const MeshNode& n = m.nodes[m.channels[m.clips[0].first_channel].node];
+        CHECK(std::string(m.strings.data() + n.name_offset, n.name_size) == "hip");
+    }
+    SUBCASE("without the setting the mesh has no clips; the first library wins a name clash") {
+        const std::string plain = make_project("gltf_library_none", skinned_doc(), false);
+        const CookReport r0 = svc.cook(plain.c_str(), CookOptions{});
+        REQUIRE(r0.ok());
+        const std::vector<byte> p = cooked_mesh(plain, kGltfGuid);
+        CHECK(MeshView::read(Span<const byte>(p.data(), p.size())).value().clips.size() == 0);
+
+        const std::string root = make_project("gltf_library_two", skinned_doc(), false);
+        write_file(root + "/assets/models/lib.gltf", library_doc("wave", 2.0f, false));
+        write_file(root + "/assets/models/lib.gltf.mceasset", sidecar(kLibGuid, "gltf"));
+        write_file(root + "/assets/models/lib2.gltf", library_doc("wave", 5.0f, false));
+        write_file(root + "/assets/models/lib2.gltf.mceasset", sidecar(kLib2Guid, "gltf"));
+        write_file(root + "/assets/models/crate.gltf.mceasset",
+                   sidecar(kGltfGuid, "gltf", "{ \"animations_from\": [\"models/lib.gltf\", \"models/lib2.gltf\"] }"));
+        const CookReport r = svc.cook(root.c_str(), CookOptions{});
+        INFO(diag_text(r));
+        REQUIRE(r.ok());
+        const std::vector<byte> a = cooked_mesh(root, kGltfGuid);
+        const MeshView m = MeshView::read(Span<const byte>(a.data(), a.size())).value();
+        REQUIRE(m.clips.size() == 1);
+        CHECK(m.clips[0].duration == doctest::Approx(2.0f));
+    }
+    SUBCASE("a clip that binds nothing is not added, so a later library's clip of that name is") {
+        const std::string root = make_project("gltf_library_empty", skinned_doc(), false);
+        write_file(root + "/assets/models/lib.gltf", library_doc("wave", 2.0f, false, "pelvis"));  // no bone matches
+        write_file(root + "/assets/models/lib.gltf.mceasset", sidecar(kLibGuid, "gltf"));
+        write_file(root + "/assets/models/lib2.gltf", library_doc("wave", 5.0f, false));
+        write_file(root + "/assets/models/lib2.gltf.mceasset", sidecar(kLib2Guid, "gltf"));
+        write_file(root + "/assets/models/crate.gltf.mceasset",
+                   sidecar(kGltfGuid, "gltf", "{ \"animations_from\": [\"models/lib.gltf\", \"models/lib2.gltf\"] }"));
+        const CookReport r = svc.cook(root.c_str(), CookOptions{});
+        INFO(diag_text(r));
+        REQUIRE(r.ok());
+        const std::vector<byte> a = cooked_mesh(root, kGltfGuid);
+        const MeshView m = MeshView::read(Span<const byte>(a.data(), a.size())).value();
+        REQUIRE(m.clips.size() == 1);
+        CHECK(m.clips[0].duration == doctest::Approx(5.0f));
+    }
+    SUBCASE("a library whose bones do not match, a missing file and a bad value are cook errors") {
+        const std::string root = make_project("gltf_library_bad", skinned_doc(), false);
+        write_file(root + "/assets/models/lib.gltf", library_doc("wave", 2.0f, false, "pelvis"));
+        write_file(root + "/assets/models/lib.gltf.mceasset", sidecar(kLibGuid, "gltf"));
+        const char* cases[][2] = {
+            {"{ \"animations_from\": [\"models/lib.gltf\"] }", "no bone of the 'animations_from' libraries matches a node of this mesh"},
+            {"{ \"animations_from\": [\"models/nope.gltf\"] }", "'animations_from' names 'models/nope.gltf', which is no asset"},
+            {"{ \"animations_from\": \"models/lib.gltf\" }", "'animations_from' must be an array"},
+            {"{ \"animations_from\": [3] }", "entries are paths relative to assets/"},
+            {"{ \"animations_from\": [\"models/lib.fbx\"] }", "reads glTF/GLB files"},
+        };
+        for (const auto& c : cases) {
+            write_file(root + "/assets/models/crate.gltf.mceasset", sidecar(kGltfGuid, "gltf", c[0]));
+            const CookReport r = svc.cook(root.c_str(), CookOptions{});
+            INFO(c[0]);
+            INFO(diag_text(r));
+            CHECK(has_error(r, c[1]));
+        }
     }
 }

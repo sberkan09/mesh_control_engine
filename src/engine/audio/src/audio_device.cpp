@@ -25,10 +25,16 @@ MCE_CVAR(cv_master_db, "audio.master_db", 0.0f, "Master bus gain (dB)", CVarFlag
 MCE_CVAR(cv_music_db, "audio.music_db", 0.0f, "Music bus gain (dB)", CVarFlags::Saved);
 MCE_CVAR(cv_sfx_db, "audio.sfx_db", 0.0f, "SFX bus gain (dB)", CVarFlags::Saved);
 MCE_CVAR(cv_ui_db, "audio.ui_db", 0.0f, "UI bus gain (dB)", CVarFlags::Saved);
+MCE_CVAR(cv_voice_db, "audio.voice_db", 0.0f, "Voice bus gain (dB): dialogue on the first user bus", CVarFlags::Saved);
 MCE_CVAR(cv_enabled, "audio.enabled", true, "Open an audio device (false = run silent)", CVarFlags::RequiresRestart);
+MCE_CVAR(cv_reverb, "audio.reverb", true, "Reverb on the buses that send to it (false = dry everywhere)", CVarFlags::Saved);
 
-inline constexpr u32 kNamedBuses = Bus_User0;  // Master/Music/SFX/UI have options-screen convars
-ConVar* const kBusConvars[kNamedBuses] = {&cv_master_db, &cv_music_db, &cv_sfx_db, &cv_ui_db};
+inline constexpr u32 kNamedBuses = Bus_User0 + 1;  // Master/Music/SFX/UI/Voice have options-screen convars
+ConVar* const kBusConvars[kNamedBuses] = {&cv_master_db, &cv_music_db, &cv_sfx_db, &cv_ui_db, &cv_voice_db};
+
+void on_reverb_convar(ConVar& var) {
+    if (g_convar_device) g_convar_device->set_reverb_allowed(var.get_bool());
+}
 
 void on_bus_convar(ConVar& var) {
     if (!g_convar_device) return;
@@ -54,12 +60,18 @@ struct HandleSlot {
     f32 base_gain = 1.f;  // linear, before attenuation
     math::vec3 position;
     f32 sent_gain = 0.f, sent_pan = 0.f;
+    f32 sent_lowpass = 0.f;
 };
 
 struct StreamMain {
     bool in_use = false;   // owned by a registered stream clip
     AudioHandle playing;   // the one voice reading the ring (null when idle)
 };
+
+u16 encode_rate(f32 pitch) {
+    const f32 p = std::isnan(pitch) ? 1.f : math::clamp(pitch, kMinPitch, kMaxPitch);  // NaN plays at 1
+    return static_cast<u16>(std::lround(p * static_cast<f32>(kRateUnit)));
+}
 
 void hash_command(u64& h, const AudioCommand& c) {
     // Only sim-determined fields: never pointers.
@@ -68,6 +80,8 @@ void hash_command(u64& h, const AudioCommand& c) {
     hs.u32v(c.index);
     hs.u32v(c.voice.generation);
     hs.u32v(c.voice.clip);
+    // Only pitched voices carry a rate: plays at the original pitch hash as they did before M-AUDIO2.
+    if ((c.type == CmdType::Play || c.type == CmdType::VoicePitch) && c.voice.rate != kRateUnit) hs.u32v(c.voice.rate);
     hs.f32v(c.voice.gain);
     hs.f32v(c.voice.pan);
     hs.u32v(static_cast<u32>(c.bus) | (static_cast<u32>(c.priority) << 8) | (static_cast<u32>(c.flags) << 16));
@@ -146,6 +160,8 @@ Result<mem::UniquePtr<AudioDevice>> AudioDevice::create(const AudioDesc& desc) {
     dev->free_handle_count_ = kMaxHandles;
     dev->command_hash_ = kFnv64Offset;
     for (BusId& p : dev->bus_parent_) p = Bus_Master;
+    for (auto& sends : dev->send_db_)
+        for (f32& db : sends) db = -96.f;
 
     dev->backend_ = desc.backend;
     if (desc.backend == Backend::Device && !cv_enabled.get_bool()) dev->backend_ = Backend::Silent;
@@ -182,6 +198,8 @@ Result<mem::UniquePtr<AudioDevice>> AudioDevice::create(const AudioDesc& desc) {
             kBusConvars[b]->set_on_change(&on_bus_convar);
             if (kBusConvars[b]->get_float() != 0.f) dev->set_bus_gain(static_cast<BusId>(b), kBusConvars[b]->get_float());
         }
+        cv_reverb.set_on_change(&on_reverb_convar);
+        dev->reverb_allowed_ = cv_reverb.get_bool();
     }
     return dev;
 }
@@ -209,9 +227,11 @@ AudioDevice::~AudioDevice() {
 // ---------------------------------------------------------------------------- clips
 
 namespace {
-Result<void> validate_clip(const ClipPayload& c) {
+Result<void> validate_clip(const ClipPayload& c, bool stream) {
     constexpr const char* kStage = "audio.clip.register";
-    if (!c.frames || c.frame_count == 0) return Error(Errc::InvalidArgument, kStage, "empty clip");
+    const bool encoded = c.encoded && c.encoded_bytes;
+    if (c.frame_count == 0 || (!c.frames && !encoded)) return Error(Errc::InvalidArgument, kStage, "empty clip");
+    if (!c.frames && !stream) return Error(Errc::InvalidArgument, kStage, "an encoded clip streams, or is decoded first (ClipBank)");
     if (c.channels != 1 && c.channels != 2) return Error(Errc::Unsupported, kStage, "channels", c.channels);
     if (c.sample_rate != kSampleRate)
         return Error(Errc::Unsupported, kStage, "clips are cooked to 48 kHz", c.sample_rate);
@@ -221,7 +241,7 @@ Result<void> validate_clip(const ClipPayload& c) {
 }  // namespace
 
 static Result<ClipHandle> register_any(AudioDevice::Impl& impl, const ClipPayload& clip, i8 stream) {
-    MCE_TRY(validate_clip(clip));
+    MCE_TRY(validate_clip(clip, stream >= 0));
     if (impl.free_clip_count == 0) return Error(Errc::OutOfMemory, "audio.clip.register", "clip table full");
     const u32 slot = impl.free_clips[impl.free_clip_count - 1];
     AudioCommand c;
@@ -249,6 +269,8 @@ Result<ClipHandle> AudioDevice::register_stream(const ClipPayload& clip) {
         if (!impl_->streams[s].in_use) return register_any(*impl_, clip, static_cast<i8>(s));
     return Error(Errc::OutOfMemory, "audio.stream.register", "all stream rings in use", kMaxStreams);
 }
+
+bool AudioDevice::is_stream(ClipHandle h) const { return is_clip_registered(h) && impl_->clips[h.index].stream >= 0; }
 
 bool AudioDevice::is_clip_registered(ClipHandle h) const {
     return h.index < kMaxClips && !h.is_null() && impl_->clips[h.index].generation == h.generation &&
@@ -312,14 +334,15 @@ AudioHandle AudioDevice::play_at(ClipHandle clip, u64 mix_sample, const PlayPara
     c.priority = p.priority;
     c.flags = p.loop ? CmdFlag::Loop : 0;
     c.voice.generation = slot.generation;
-    c.voice.clip = clip.index;
+    c.voice.clip = static_cast<u16>(clip.index);
+    c.voice.rate = m.stream >= 0 ? kRateUnit : encode_rate(p.pitch);
     c.voice.gain = db_to_linear(p.gain_db);
     c.voice.pan = p.pan;
     c.voice.start_sample = mix_sample;
     const bool spatial = p.attenuation_id != 0 && p.attenuation_id < kMaxAttenuationCurves;
     const f32 base_gain = c.voice.gain;
     if (spatial) {
-        const Spatial sp = spatialize(listener_, impl.curves[p.attenuation_id], p.position);
+        const Spatial sp = spatialize(listeners(), listener_mix_, impl.curves[p.attenuation_id], p.position);
         c.voice.gain = base_gain * sp.gain;
         c.voice.pan = sp.pan;
     }
@@ -338,9 +361,17 @@ AudioHandle AudioDevice::play_at(ClipHandle clip, u64 mix_sample, const PlayPara
     slot.position = p.position;
     slot.sent_gain = c.voice.gain;
     slot.sent_pan = c.voice.pan;
+    slot.sent_lowpass = 0.f;
     const AudioHandle h{idx, slot.generation};
     if (m.stream >= 0) impl.streams[m.stream].playing = h;
     return h;
+}
+
+bool AudioDevice::stream_busy(ClipHandle clip) const {
+    const Impl& impl = *impl_;
+    if (!is_clip_registered(clip)) return false;
+    const ClipMain& m = impl.clips[clip.index];
+    return m.stream >= 0 && !impl.streams[m.stream].playing.is_null();
 }
 
 bool AudioDevice::is_playing(AudioHandle h) const {
@@ -386,7 +417,7 @@ void AudioDevice::set_handle_position(AudioHandle h, math::vec3 position) {
 
 void AudioDevice::respatialize(u32 index) {
     HandleSlot& slot = impl_->handles[index];
-    const Spatial sp = spatialize(listener_, impl_->curves[slot.attenuation], slot.position);
+    const Spatial sp = spatialize(listeners(), listener_mix_, impl_->curves[slot.attenuation], slot.position);
     const f32 gain = slot.base_gain * sp.gain;
     if (gain == slot.sent_gain && sp.pan == slot.sent_pan) return;  // nothing audible changed
     AudioCommand c;
@@ -404,8 +435,13 @@ void AudioDevice::respatialize(u32 index) {
     }
 }
 
-void AudioDevice::set_listener(const Listener& l) {
-    listener_ = l;
+void AudioDevice::set_listener(const Listener& l) { set_listeners(Span<const Listener>(&l, 1), ListenerMix::First); }
+
+void AudioDevice::set_listeners(Span<const Listener> ls, ListenerMix mix) {
+    if (ls.empty()) return;
+    listener_count_ = static_cast<u32>(ls.size() < kMaxListeners ? ls.size() : kMaxListeners);
+    for (u32 i = 0; i < listener_count_; ++i) listeners_[i] = ls[i];
+    listener_mix_ = mix;
     for (u32 i = 0; i < kMaxHandles; ++i)
         if (impl_->handles[i].live && impl_->handles[i].attenuation != 0) respatialize(i);
 }
@@ -428,6 +464,35 @@ void AudioDevice::set_handle_pan(AudioHandle h, f32 pan) {
     c.voice.pan = pan;
     if (impl_->commands.push(c)) hash_command(command_hash_, c);
     else ++impl_->commands_dropped;
+}
+
+void AudioDevice::set_handle_pitch(AudioHandle h, f32 pitch) {
+    if (!is_playing(h)) return;
+    AudioCommand c;
+    c.type = CmdType::VoicePitch;
+    c.index = h.index;
+    c.voice.generation = h.generation;
+    c.voice.rate = encode_rate(pitch);
+    if (impl_->commands.push(c)) hash_command(command_hash_, c);
+    else ++impl_->commands_dropped;
+}
+
+void AudioDevice::set_handle_lowpass(AudioHandle h, f32 cutoff_hz) {
+    if (!is_playing(h)) return;
+    const f32 hz = cutoff_hz > 0.f ? math::clamp(cutoff_hz, 20.f, 20000.f) : 0.f;  // NaN and <= 0: off
+    HandleSlot& slot = impl_->handles[h.index];
+    if (hz == slot.sent_lowpass) return;
+    AudioCommand c;
+    c.type = CmdType::VoiceLowpass;
+    c.index = h.index;
+    c.voice.generation = h.generation;
+    c.voice.gain = hz;
+    if (!impl_->commands.push(c)) {
+        ++impl_->commands_dropped;
+        return;
+    }
+    slot.sent_lowpass = hz;
+    hash_command(command_hash_, c);
 }
 
 void AudioDevice::set_bus_gain(BusId bus, f32 gain_db) {
@@ -469,6 +534,8 @@ Result<void> AudioDevice::set_bus_eq(BusId bus, u32 band, const BiquadDesc& d) {
 }
 
 void AudioDevice::set_limiter(const LimiterDesc& d) {
+    if (d == limiter_) return;
+    limiter_ = d;
     AudioCommand c;
     c.type = CmdType::Limiter;
     c.flags = d.enabled ? 1 : 0;
@@ -477,6 +544,128 @@ void AudioDevice::set_limiter(const LimiterDesc& d) {
     c.voice.pan = 1.f - std::exp(-1.f / frames);
     if (impl_->commands.push(c)) hash_config(command_hash_, c, c.voice.gain, c.voice.pan);
     else ++impl_->commands_dropped;
+}
+
+void AudioDevice::set_bus_filter(BusId bus, const BusFilterDesc& d) {
+    if (bus >= kBusCount) return;
+    const auto band = [](f32 hz) { return hz > 0.f ? math::clamp(hz, 20.f, 20000.f) : 0.f; };  // NaN and <= 0: off
+    BusFilterDesc f;
+    f.lowpass_hz = band(d.lowpass_hz);
+    f.highpass_hz = band(d.highpass_hz);
+    if (f == filter_[bus]) return;
+    AudioCommand c;
+    c.type = CmdType::BusFilter;
+    c.index = bus;
+    c.voice.gain = f.lowpass_hz;
+    c.voice.pan = f.highpass_hz;
+    if (!impl_->commands.push(c)) {
+        ++impl_->commands_dropped;
+        return;
+    }
+    filter_[bus] = f;
+    hash_config(command_hash_, c, f.lowpass_hz, f.highpass_hz);
+}
+
+Result<void> AudioDevice::set_bus_send(BusId bus, u32 unit, f32 send_db) {
+    if (bus == Bus_Master || bus >= kBusCount || unit >= kReverbUnits)
+        return Error(Errc::InvalidArgument, "audio.bus.send", "a bus other than Master sends to reverb unit 0 or 1", bus);
+    const f32 db = std::isnan(send_db) || send_db <= -96.f ? -96.f : math::clamp(send_db, -96.f, 12.f);
+    if (db == send_db_[bus][unit]) return ok();
+    AudioCommand c;
+    c.type = CmdType::BusSend;
+    c.index = bus;
+    c.flags = static_cast<u8>(unit);
+    c.voice.gain = db_to_linear(db);
+    if (!impl_->commands.push(c)) return Error(Errc::AudioQueueFull, "audio.bus.send");
+    send_db_[bus][unit] = db;
+    hash_config(command_hash_, c, db);
+    return ok();
+}
+
+Result<void> AudioDevice::set_reverb(u32 unit, const ReverbDesc& d) {
+    if (unit >= kReverbUnits) return Error(Errc::InvalidArgument, "audio.reverb", "unit", unit);
+    const auto unit_range = [](f32 v) { return std::isnan(v) ? 0.5f : math::clamp(v, 0.f, 1.f); };
+    ReverbDesc r = d;
+    r.room_size = unit_range(d.room_size);
+    r.damping = unit_range(d.damping);
+    r.width = std::isnan(d.width) ? 1.f : math::clamp(d.width, 0.f, 1.f);
+    r.wet_db = std::isnan(d.wet_db) ? 0.f : math::clamp(d.wet_db, -96.f, 12.f);
+    if (r == reverb_[unit]) return ok();
+    reverb_[unit] = r;
+    send_reverb(unit);
+    return ok();
+}
+
+void AudioDevice::set_bus_trim(BusId bus, f32 trim_db) {
+    if (bus >= kBusCount) return;
+    const f32 db = std::isnan(trim_db) || trim_db <= -96.f ? -96.f : math::clamp(trim_db, -96.f, 12.f);
+    if (db == trim_db_[bus]) return;
+    AudioCommand c;
+    c.type = CmdType::BusTrim;
+    c.index = bus;
+    c.voice.gain = db_to_linear(db);
+    if (!impl_->commands.push(c)) {
+        ++impl_->commands_dropped;
+        return;
+    }
+    trim_db_[bus] = db;
+    hash_config(command_hash_, c, db);
+}
+
+Result<void> AudioDevice::set_bus_duck(BusId bus, const DuckDesc& d) {
+    if (bus == Bus_Master || bus >= Bus_User0 || d.key == Bus_Master || d.key >= kBusCount || d.key == bus)
+        return Error(Errc::InvalidArgument, "audio.bus.duck", "Music, SFX or UI ducks under another bus (not Master)", bus);
+    const auto finite = [](f32 v, f32 lo, f32 hi, f32 fallback) { return std::isnan(v) ? fallback : math::clamp(v, lo, hi); };
+    DuckDesc k = d;
+    k.depth_db = finite(d.depth_db, -96.f, 0.f, -10.f);
+    k.threshold_db = finite(d.threshold_db, -96.f, 0.f, -40.f);
+    k.attack_ms = finite(d.attack_ms, 0.f, 5000.f, 20.f);
+    k.release_ms = finite(d.release_ms, 0.f, 10000.f, 400.f);
+    if (k == duck_[bus]) return ok();
+    // One-pole approach factors: ~63% of the way in the given time (0 ms = at once).
+    const auto coef = [](f32 ms) { return ms <= 0.f ? 1.f : 1.f - std::exp(-1.f / (ms * 0.001f * static_cast<f32>(kSampleRate))); };
+    AudioCommand c;
+    c.type = CmdType::BusDuck;
+    c.index = bus;
+    c.bus = k.key;
+    c.flags = k.enabled ? 1 : 0;
+    c.duck.threshold = db_to_linear(k.threshold_db);
+    c.duck.depth = db_to_linear(k.depth_db);
+    c.duck.attack = coef(k.attack_ms);
+    c.duck.release = coef(k.release_ms);
+    if (!impl_->commands.push(c)) return Error(Errc::AudioQueueFull, "audio.bus.duck");
+    duck_[bus] = k;
+    hash_config(command_hash_, c, c.duck.threshold, c.duck.depth);
+    hash_config(command_hash_, c, c.duck.attack, c.duck.release);
+    return ok();
+}
+
+void AudioDevice::set_reverb_allowed(bool allowed) {
+    if (allowed == reverb_allowed_) return;
+    reverb_allowed_ = allowed;
+    for (u32 u = 0; u < kReverbUnits; ++u)
+        if (reverb_[u].enabled) send_reverb(u);
+}
+
+void AudioDevice::send_reverb(u32 unit) {
+    const ReverbDesc& r = reverb_[unit];
+    AudioCommand c;
+    c.type = CmdType::Reverb;
+    c.index = unit;
+    c.flags = r.enabled && reverb_allowed_ ? 1 : 0;
+    // Freeverb's mapping: room size to comb feedback, damping to the combs' low-pass, and wet
+    // level with width to the same-side and cross-side return gains.
+    const f32 wet = db_to_linear(r.wet_db);
+    c.reverb.feedback = r.room_size * detail::freeverb::kScaleRoom + detail::freeverb::kOffsetRoom;
+    c.reverb.damp = r.damping * detail::freeverb::kScaleDamp;
+    c.reverb.wet1 = wet * (r.width * 0.5f + 0.5f);
+    c.reverb.wet2 = wet * ((1.f - r.width) * 0.5f);
+    if (!impl_->commands.push(c)) {
+        ++impl_->commands_dropped;
+        return;
+    }
+    hash_config(command_hash_, c, c.reverb.feedback, c.reverb.damp);
+    hash_config(command_hash_, c, c.reverb.wet1, c.reverb.wet2);
 }
 
 void AudioDevice::set_paused(bool paused) {

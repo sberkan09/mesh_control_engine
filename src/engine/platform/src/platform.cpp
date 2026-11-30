@@ -9,6 +9,8 @@
 #include "mce/app.h"
 #include "mce/convar.h"
 #include "mce/log.h"
+#include "mce/web.h"
+#include "mce/platform/power.h"
 
 namespace mce::platform {
 namespace {
@@ -19,6 +21,9 @@ MCE_CVAR(cv_error_box, "platform.error_box", true, "Show a message box on boot f
 MCE_CVAR(cv_orientations, "platform.orientations", "LandscapeLeft LandscapeRight",
          "Phones: allowed screen orientations (SDL_HINT_ORIENTATIONS: LandscapeLeft LandscapeRight Portrait PortraitUpsideDown)",
          CVarFlags::RequiresRestart);
+MCE_CVAR(cv_power_log, "platform.power_log", 0.0f,
+         "Log the battery and thermal state every N seconds from pump_events (0 = off; device soak runs)",
+         CVarFlags::None);
 
 constexpr u32 kMaxWindows = 8;
 
@@ -186,6 +191,8 @@ ResultV init(const PlatformDesc& desc) {
         MCE_LOG_ERROR("platform: SDL_Init failed: {}", SDL_GetError());
         return Error(Errc::PlatformInit, "platform.init", SDL_GetError());
     }
+    web::mount_persistent();  // a browser: saves and settings live in IndexedDB (no-op elsewhere)
+    web::install_audio_unlock();  // a browser: the first click, tap or key press starts audio
     // Gamepads are optional: a missing joystick backend leaves the game keyboard/mouse-only.
     if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) MCE_LOG_WARN("platform: no gamepad support: {}", SDL_GetError());
     SDL_AddEventWatch(&lifecycle_watch, nullptr);
@@ -343,6 +350,23 @@ const char* video_driver() {
     const char* d = SDL_GetCurrentVideoDriver();
     return d ? d : "";
 }
+
+namespace {
+
+// -platform.power_log: one line per interval, the first on the first pump.
+void log_power() {
+    const f64 interval = static_cast<f64>(cv_power_log.get_float());
+    if (interval <= 0.0) return;
+    static f64 next = 0.0;
+    const f64 now = now_seconds();
+    if (now < next) return;
+    next = now + interval;
+    const PowerInfo p = power_info();
+    MCE_LOG_INFO("power: battery {}% ({}), thermal {}", p.battery_percent, power_state_name(p.state),
+                 thermal_state_name(p.thermal));
+}
+
+}  // namespace
 
 bool pump_events() {
     MCE_ASSERT_MSG(g_state.initialized, "platform::pump_events before platform::init");
@@ -514,6 +538,7 @@ bool pump_events() {
             default: break;
         }
     }
+    log_power();
     return quit;
 }
 

@@ -30,6 +30,10 @@ enum : u8 { Keyboard = 1u << 0, Mouse = 1u << 1, Gamepad = 1u << 2, All = 0x7 };
 }
 enum class RebindState : u8 { Idle, Waiting, Captured, TimedOut, Cancelled };
 
+// One-hand keyboard layouts (M-ACCESS step 3): Left keeps every keyboard binding on WASD and the
+// keys around it, Right on the arrows, Enter, the right modifiers and the keys left of them.
+enum class Hand : u8 { Both, Left, Right };
+
 struct InputStats {
     u64 events_folded = 0;
     u64 events_dropped = 0;  // queue overflow (oldest dropped)
@@ -91,6 +95,50 @@ public:
     Result<void> save_bindings(StringView path) const;  // atomic: temp file + rename
     Result<void> load_bindings(StringView path);        // FileNotFound when there is no save yet
 
+    // ---- player options (M-ACCESS step 3) ----------------------------------------------------------
+    // Look sensitivity: the "Look" action's value (mouse, stick or touch) scaled after its clamp.
+    void set_look_sensitivity(f32 s) { look_sensitivity_ = s > 0.f ? s : 0.f; }
+    f32 look_sensitivity() const { return look_sensitivity_; }
+    // Hold-to-toggle: a Button action marked here latches. One press turns it held, the next press
+    // releases it, so the player never has to keep a key down. pressed/released follow the latch.
+    void set_toggle(StringId action, bool on);
+    bool is_toggle(StringId action) const;
+    void clear_toggles();
+    // A one-hand keyboard layout over the cooked map (Both = the cooked map): each map's keyboard
+    // bindings move to the hand's keys; Escape stays, mouse, gamepad and touch bindings stay.
+    // Recorded as overrides like any rebind, so save_bindings keeps it.
+    void apply_hand_preset(Hand hand);
+    // Bumped by every binding change (rebind, capture, reset, preset, deserialize): a host saves the
+    // bindings when it moves.
+    u64 bindings_generation() const { return bindings_generation_; }
+
+    // ---- action feeds (M-STEAM step 4) ----------------------------------------------------------
+    // A platform that reads controllers as actions itself (Steam Input) feeds their values by action
+    // name. Each feed adds to the action's bindings like one more device (a Button is held at 0.5 and
+    // up; an Axis2D y in the map's own sense), from the next sampled tick until replaced or cleared.
+    // Recorded and replayed like any device, since the sampled snapshot is what records.
+    struct ActionFeed {
+        StringId action;
+        f32 x = 0.f;
+        f32 y = 0.f;
+    };
+    static constexpr u32 kMaxFeeds = kMaxActions;
+    void set_action_feeds(Span<const ActionFeed> feeds);
+    void clear_action_feeds() { feeds_.clear(); }
+    Span<const ActionFeed> action_feeds() const { return feeds_.span(); }
+
+    // ---- local players (M-VIEWS step 1) ---------------------------------------------------------------
+    // Up to kMaxLocalPlayers players share one InputSystem. A map flagged for slot N (map_player_flags) is
+    // always active and publishes its actions as player_action_id(N, name); slot 0 is the map stack as
+    // before. A gamepad binding of slot N reads only the pad assigned to it. Player 0 with no pad of its own
+    // reads any pad nobody else holds, so a single-player game behaves exactly as it did.
+    bool assign_pad(u32 slot, u32 pad);  // a pad belongs to one slot; false for a bad slot or pad
+    void release_pad(u32 slot);
+    i32 pad_of(u32 slot) const;  // the physical pad of a slot, or -1
+    // Join by button: while [first, end) is non-empty, a connected unassigned pad that taps South or Start
+    // takes the lowest free slot in it. A pad that disconnects frees its slot. (0, 0) switches joining off.
+    void set_join_slots(u32 first, u32 end);
+
     // ---- clock -----------------------------------------------------------------------
     void set_tick_rate(u32 hz);
     void set_tick_origin_us(u64 origin_us);
@@ -139,7 +187,9 @@ private:
     void set_override(StringId map, StringId action, u32 index, const BindingDef& b);
     void apply_overrides();
     void evaluate(InputState& out, const InputState& prev) const;
-    f32 binding_value(const BindingDef& b) const;
+    f32 binding_value(const BindingDef& b, u32 pads) const;
+    u32 pad_mask_for_slot(u32 slot) const;
+    void poll_joins();
     void end_touch(u32 slot, vec2 pos, u64 timestamp_us, bool canceled);
     vec2 touch_units(vec2 normalized_delta) const;  // to shorter-side units
 
@@ -209,6 +259,15 @@ private:
         bool button_action = true;
         BindingDef result;
     } rebind_;
+
+    i32 slot_pad_[kMaxLocalPlayers] = {-1, -1, -1, -1};
+    u32 join_first_ = 0, join_end_ = 0;
+
+    Array<ActionFeed> feeds_;
+    f32 look_sensitivity_ = 1.f;
+    Array<StringId> toggles_;
+    mutable Array<StringId> toggle_raw_held_;  // toggle actions whose bindings were held last tick
+    u64 bindings_generation_ = 0;
 
     InputState cur_;
     InputState prev_;

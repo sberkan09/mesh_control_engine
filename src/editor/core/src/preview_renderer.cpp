@@ -13,6 +13,8 @@ using namespace mce::math;
 ResultV PreviewRenderer::init(rhi::RenderDevice& device) {
     MCE_TRY(renderer_.init(device));
     MCE_TRY(extract_.init(renderer_, nullptr));
+    render_textures_.init(renderer_);
+    extract_.set_render_textures(&render_textures_);
     return ok();
 }
 
@@ -20,13 +22,28 @@ void PreviewRenderer::shutdown() {
     if (!renderer_.initialized()) return;
     set_assets(nullptr);
     extract3d_.shutdown();
+    render_textures_.shutdown();
     three_d_ = three_d_failed_ = false;
     extract_.shutdown();
     renderer_.shutdown();
+    ui_skin_ready_ = ui_skin_failed_ = false;
+}
+
+const ui::Skin* PreviewRenderer::ui_skin() {
+    if (ui_skin_ready_) return &ui_skin_.skin;
+    if (ui_skin_failed_ || !renderer_.initialized()) return nullptr;
+    if (Result<ui::BuiltinSkin*> r = ui::create_builtin_skin(renderer_, ui_skin_); !r) {
+        MCE_LOG_ERROR("editor: the UI preview's built-in skin did not start");
+        ui_skin_failed_ = true;
+        return nullptr;
+    }
+    ui_skin_ready_ = true;
+    return &ui_skin_.skin;
 }
 
 void PreviewRenderer::set_assets(asset::AssetSystem* assets) {
     if (assets == assets_) return;
+    ++generation_;
     if (assets_) {
         extract_.reset(nullptr);  // releases its handles while the old system is still alive
         if (three_d_) extract3d_.reset(nullptr);
@@ -110,7 +127,35 @@ bool PreviewRenderer::ensure_3d() {
         return false;
     }
     extract3d_.init(renderer_.meshes(), assets_);
+    extract3d_.set_texture_store(&renderer_.textures());
+    extract3d_.set_render_textures(&render_textures_);
+    extract3d_.set_static_merge(false);  // selection, gizmos and picking keep per-entity draws (StaticMerge3D, M-VISUAL3 5b)
     three_d_ = true;
+    return true;
+}
+
+bool PreviewRenderer::record_views(rhi::CommandBuffer& cmd, World& world, rhi::TextureHandle target, rhi::Extent2D size,
+                                   Color clear) {
+    // The editor draws play at its own pace: update_hz counts a 60 Hz frame.
+    render_textures_.sync(world, 1.0f / 60.0f);
+    if (!kit::collect_views(world, size, views_, &kit::render_texture_size, &render_textures_)) {
+        render_textures_.clear_new(cmd);  // the single-view path still samples them
+        return false;
+    }
+    bool any_3d = false;
+    for (const kit::ViewEntry& v : views_) any_3d = any_3d || v.is_3d;
+    kit::ViewRecordContext vc;
+    vc.renderer = &renderer_;
+    vc.extract3d = any_3d && ensure_3d() ? &extract3d_ : nullptr;
+    vc.extract2d = &extract_;
+    vc.render_textures = &render_textures_;
+    vc.target = target;
+    vc.target_size = size;
+    vc.clear = clear;
+    const kit::ViewRecordStats st = kit::record_views(cmd, world, views_.span(), vc);
+    renderer_.end_views();
+    stats_ = st.first_2d;
+    if (st.views_3d > 0) stats3d_ = st.first_3d;
     return true;
 }
 
@@ -193,6 +238,83 @@ Result<void> PreviewRenderer::bake_probes(World& world, Array<ProbeBake>& out) {
         for (u32 y = 0; y < es.height; ++y)  // read_pixels is top row first; .mcenv rows are v order
             std::memcpy(&b.rgba[y * row], &strip[(es.height - 1 - y) * row], row);
     }
+    return ok();
+}
+
+Result<void> PreviewRenderer::bake_gi(World& world, GiBake& out) {
+    out = {};
+    constexpr const char* kWhere = "editor.bake_gi";
+    if (!ensure_3d()) return Error(Errc::InvalidArgument, kWhere, "the 3D preview is not running");
+    rhi::RenderDevice& device = renderer_.device();
+    render::Forward3D& fw = renderer_.forward_3d();
+    constexpr rhi::Extent2D kSize{16, 16};
+    rhi::TextureDesc td;
+    td.size = kSize;
+    td.usage = rhi::TextureUsage::SampledColorTarget;
+    td.debug_name = "mce.editor.gi_bake";
+    const rhi::TextureHandle target = device.create_texture(td);
+    fw.invalidate_gi();  // the preview's fill saw only its view's meshes
+    // In bake mode the extract submits every mesh and replaces each re-captured probe outright, so
+    // every sweep after the fill adds one bounce.
+    u32 sweeps = 0, frames = 0, probes = 0, probes_done = 0;
+    render::GiVolume gi;
+    bool filled = false;
+    for (; frames < 4096; ++frames) {
+        render::Scene3D scene(renderer_.meshes(), mem::heap());
+        scene.begin(render::Camera3D{}, kSize);
+        extract3d_.set_bake_mode(true);
+        extract3d_.extract(world, scene, 1.0f);
+        extract3d_.set_bake_mode(false);
+        // M-GI2 50g: a bake is of the authored box, in its local probe order: a following volume's toroidal slots would
+        // scramble it, so the bake never follows (the Low tier, which loads it, does not follow either).
+        if (scene.gi_volume().follow) {
+            render::GiVolume fixed = scene.gi_volume();
+            fixed.follow = false;
+            scene.set_gi_volume(fixed);
+        }
+        scene.build();
+        gi = scene.gi_volume();
+        if (!gi.enabled) break;
+        probes = gi.counts[0] * gi.counts[1] * gi.counts[2];
+        rhi::CommandBuffer cmd;
+        renderer_.record_3d(cmd, scene, target);
+        device.submit(cmd);
+        // A bake submits many frames' captures: each one gets the device frame's rings afresh.
+        const u64 index = device.frame_index();
+        device.end_frame();
+        device.begin_frame(index);
+        const render::Forward3DStats& st = fw.last_stats();
+        if (!filled) {
+            filled = st.gi_filled;
+            if (!filled && st.gi_probes == 0) break;  // nothing captured: GI off in this renderer
+            continue;
+        }
+        probes_done += st.gi_probes;
+        if (probes_done >= probes) {
+            probes_done -= probes;
+            if (++sweeps == 2) break;
+        }
+    }
+    device.destroy_texture(target);
+    if (!gi.enabled) return Error(Errc::InvalidArgument, kWhere, "the scene has no enabled GiVolume3D");
+    if (!filled || sweeps < 2) return Error(Errc::Unsupported, kWhere, "the renderer did not fill the volume (GI off: -r.gi 0?)");
+
+    const rhi::Extent2D es = render::gi_volume_size(gi);
+    {
+        rhi::CommandBuffer cmd;
+        if (!fw.record_gi_export(cmd)) return Error(Errc::Unsupported, kWhere, "the volume holds nothing");
+        device.submit(cmd);
+    }
+    const usize row = usize(es.width) * 4;
+    Array<u8> strip;
+    strip.resize(row * es.height);
+    MCE_TRY(device.read_pixels(fw.gi_export_target(), rhi::Rect2D{0, 0, es.width, es.height}, strip.span()));
+    out.entity = extract3d_.gi_entity();
+    out.width = es.width;
+    out.height = es.height;
+    out.rgba.resize(strip.size());
+    for (u32 y = 0; y < es.height; ++y)  // read_pixels is top row first; .mcenv rows are v order
+        std::memcpy(&out.rgba[y * row], &strip[(es.height - 1 - y) * row], row);
     return ok();
 }
 

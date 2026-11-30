@@ -1,10 +1,14 @@
 #include "mce/scene/scene.h"
 
+#include <algorithm>
 #include <cstring>
 
 #include "mce/ecs/hierarchy.h"
+#include "mce/ecs/save.h"
 #include "mce/log.h"
+#include "mce/scene/entity_names.h"
 #include "mce/refl/refl.h"
+#include "mce/scene/streaming.h"
 
 namespace mce::scene {
 
@@ -17,7 +21,42 @@ struct ColumnPlan {
     ecs::ComponentId id = ecs::kInvalidComponent;
 };
 
+// Adds the scene's named entities to the world's EntityNames (created on the first named entity).
+void record_names(World& world, const asset::SceneView& scene, const Array<Entity>& spawned) {
+    EntityNames* names = nullptr;
+    for (u32 e = 0; e < scene.header->entity_count && e < spawned.size(); ++e) {
+        const StringView name = scene.entity_name(e);
+        if (name.empty()) continue;
+        if (!names) {
+            names = world.try_resource<EntityNames>();
+            if (!names) names = &world.set_resource(EntityNames{});
+        }
+        names->rows.push_back(EntityNames::Row{StringId(name).value, spawned[e]});
+    }
+    if (names) {
+        // Rows of entities that are gone (a streamed chunk unloaded, a destroyed entity) would pile up
+        // over load/unload cycles: drop them now, while the table is being rebuilt anyway.
+        usize kept = 0;
+        for (usize i = 0; i < names->rows.size(); ++i)
+            if (world.alive(names->rows[i].entity)) names->rows[kept++] = names->rows[i];
+        names->rows.resize(kept);
+        std::stable_sort(names->rows.begin(), names->rows.end(),
+                         [](const EntityNames::Row& a, const EntityNames::Row& b) { return a.hash < b.hash; });
+    }
+}
+
 }  // namespace
+
+Entity find_entity(World& world, StringView name) {
+    EntityNames* names = world.try_resource<EntityNames>();
+    if (!names) return Entity::null;
+    const u64 h = StringId(name).value;
+    const auto it = std::lower_bound(names->rows.begin(), names->rows.end(), h,
+                                     [](const EntityNames::Row& r, u64 v) { return r.hash < v; });
+    for (auto i = it; i != names->rows.end() && i->hash == h; ++i)
+        if (world.alive(i->entity)) return i->entity;
+    return Entity::null;
+}
 
 ecs::ComponentId component_for(World& world, const refl::TypeRecord& type) {
     const ecs::ComponentId found = world.find_component(type.type_hash);
@@ -94,6 +133,7 @@ Result<void> instantiate(World& world, const asset::SceneView& scene, Array<Enti
         ecs::propagate_transforms(world);
         break;
     }
+    record_names(world, scene, out);
     return ok();
 }
 
@@ -104,7 +144,73 @@ Result<void> load(World& world, asset::AssetSystem& assets, asset::Guid guid, Ar
     Result<asset::SceneView> view = asset::SceneView::read(assets.resolve(handle));
     Result<void> r = view ? instantiate(world, view.value(), spawned) : Result<void>(view.error());
     assets.release(asset::AnyHandle(handle));
+    if (r) {
+        SceneChange* c = world.try_resource<SceneChange>();
+        if (!c) c = &world.set_resource(SceneChange{});
+        c->current.assign(assets.info(key).path);
+        c->current_guid = guid;
+    }
     return r;
+}
+
+Result<asset::Guid> find_scene(const asset::AssetSystem& assets, StringView want) {
+    constexpr StringView kGuidPrefix = "guid:";
+    constexpr StringView kAssetsPrefix = "assets/";
+    if (want.starts_with(kGuidPrefix)) want.remove_prefix(kGuidPrefix.size());
+    if (Result<asset::Guid> g = asset::parse_guid(want)) {
+        const asset::AssetKey k = assets.find(g.value());
+        if (k == asset::kInvalidAssetKey || assets.info(k).type != asset::ChunkType::Scene)
+            return Error(Errc::NotFound, "scene.change", want);
+        return g.value();
+    }
+    if (want.starts_with(kAssetsPrefix)) want.remove_prefix(kAssetsPrefix.size());
+    for (asset::AssetKey k = 0; k < assets.asset_count(); ++k) {
+        const asset::AssetInfo info = assets.info(k);
+        if (info.type == asset::ChunkType::Scene && info.path == want) return info.guid;
+    }
+    return Error(Errc::NotFound, "scene.change", want);
+}
+
+static Result<bool> change_scene(World& world, asset::AssetSystem& assets, Array<Entity>* spawned) {
+    SceneChange* c = world.try_resource<SceneChange>();
+    const FixedString<256> target = c->next;
+    c->next.clear();
+    MCE_TRY_ASSIGN(const asset::Guid guid, find_scene(assets, target.view()));
+    if (SceneStreaming* s = world.try_resource<SceneStreaming>()) s->unload_all(world);
+    world.destroy_all();
+    if (EntityNames* names = world.try_resource<EntityNames>()) names->rows.clear();
+    if (spawned) spawned->clear();
+    MCE_TRY(load(world, assets, guid, spawned));
+    world.rerun_startup();
+    ++world.resource<SceneChange>().changes;
+    MCE_LOG_INFO("scene: changed to {}", target.view());
+    return true;
+}
+
+
+Result<bool> apply_change(World& world, asset::AssetSystem& assets, Array<Entity>* spawned) {
+    SceneChange* c = world.try_resource<SceneChange>();
+    if (!c) return false;
+    bool changed = false;
+    if (!c->next.empty()) {
+        MCE_TRY_ASSIGN(changed, change_scene(world, assets, spawned));
+    }
+    c = world.try_resource<SceneChange>();
+    if (!c->load_slot.empty()) {
+        const FixedString<64> slot = c->load_slot;
+        c->load_slot.clear();
+        if (slot.truncated()) {
+            // A cut name would load a different slot than the one asked for.
+            MCE_LOG_ERROR("scene: save slot name is longer than {} bytes, not loaded", slot.capacity());
+        } else if (Result<save::LoadStats> r = save::load_game(world, slot.view()); r) {
+            MCE_LOG_INFO("scene: save '{}' loaded ({} entities)", slot.view(), r.value().entities);
+        } else {
+            FixedString<512> why;
+            format_error(r.error(), why);
+            MCE_LOG_ERROR("scene: save '{}' not loaded: {}", slot.view(), why.view());
+        }
+    }
+    return changed;
 }
 
 }  // namespace mce::scene

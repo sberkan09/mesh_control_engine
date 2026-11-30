@@ -2,6 +2,7 @@
 
 #include "mce/app.h"
 #include "mce/convar.h"
+#include "mce/log.h"
 
 using namespace mce;
 using namespace mce::app;
@@ -166,6 +167,29 @@ TEST_CASE("spiral-of-death clamp limits catch-up ticks per frame") {
     mem::set_frame_arena(nullptr);
 }
 
+TEST_CASE("sim.fast_forward runs sim.max_catchup ticks every frame, however short the frame") {
+    ConVar* ff = ConVar::find("sim.fast_forward");
+    ConVar* mc = ConVar::find("sim.max_catchup");
+    REQUIRE(ff);
+    REQUIRE(mc);
+    ff->set_bool(true);
+    mc->set_int(32);
+    CountingApp app;
+    FakeClock clock(0.001);  // a 1 ms frame would run no tick at 60 Hz
+    AppDesc desc;
+    desc.headless = true;
+    desc.clock = &clock;
+    desc.max_frames = 10;
+    desc.frame_arena_size = 64 * 1024;
+    run(app, desc);
+    ff->reset();
+    mc->reset();
+    CHECK(app.ticks >= 9 * 32);
+    CHECK(app.ticks <= 10 * 32);
+    CHECK(app.dt_constant);
+    mem::set_frame_arena(nullptr);
+}
+
 TEST_CASE("time_scale scales accumulator inflow, never dt (FR-RUN-050)") {
     ConVar* ts = ConVar::find("time_scale");
     REQUIRE(ts);
@@ -206,4 +230,45 @@ TEST_CASE("failing on_init returns a nonzero exit code") {
     desc.frame_arena_size = 64 * 1024;
     CHECK(run(app, desc) == 1);
     mem::set_frame_arena(nullptr);
+}
+
+namespace {
+class QuittingApp final : public Application {
+public:
+    int shutdowns = 0;
+    u64 ticks = 0;
+    ResultV on_init(Context&) override { return ok(); }
+    void on_tick(const TickContext&) override {
+        if (++ticks == 3) quit(5);
+    }
+    void on_shutdown() override { ++shutdowns; }
+};
+}  // namespace
+
+TEST_CASE("Application quit: want_quit and exit_code reflect the request, and run returns the code after on_shutdown") {
+    QuittingApp app;
+    CHECK_FALSE(app.want_quit());
+    CHECK(app.exit_code() == 0);
+
+    AppDesc desc;
+    desc.headless = true;
+    desc.max_ticks = 100;
+    desc.frame_arena_size = 64 * 1024;
+    CHECK(run(app, desc) == 5);
+    CHECK(app.want_quit());
+    CHECK(app.exit_code() == 5);
+    CHECK(app.ticks == 3);      // the loop stopped on the request
+    CHECK(app.shutdowns == 1);  // and shut down exactly once
+    mem::set_frame_arena(nullptr);
+}
+
+// MCE_LOG_* refuses a printf format at compile time (its % codes would be logged as they are).
+static_assert(mce::log::detail::printf_conversion("gem %u of %u") == 4);
+static_assert(mce::log::detail::printf_conversion("%-8.3lf") == 0);
+static_assert(mce::log::detail::printf_conversion("{} at 50% done, 100%% sure, {:.1f}%") < 0);
+
+TEST_CASE("log: fmt formats pass the printf check") {
+    MCE_LOG_INFO("app test: {} of {} ({:.0f}%)", 1, 2, 50.0);
+    MCE_LOG_INFO("app test: no arguments");
+    CHECK(true);
 }

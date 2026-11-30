@@ -14,8 +14,9 @@
 
 namespace mce::kit {
 
-// A textured (or, without a texture, solid) quad. The texture is shown whole, stretched to
-// `size`; atlas regions and animation arrive with the sprite-sheet importer.
+// A textured (or, without a texture, solid) quad: `region` of the texture (the whole texture by
+// default) stretched to `size`. An AnimatedSprite on the same entity writes texture and region
+// from a sprite sheet every tick.
 struct Sprite {
     asset::AssetRef<asset::Texture> texture;  // null GUID: a solid quad in `tint`
     asset::AssetRef<asset::Texture> normal_map;  // set: lit by Light2D (FR-R2D-090); import it with srgb off
@@ -26,6 +27,7 @@ struct Sprite {
     i16 layer = 0;                  // authoritative stacking (rendering-2d D11)
     bool flip_x = false;
     bool flip_y = false;
+    math::vec4 region{0.0f, 0.0f, 1.0f, 1.0f};  // u0, v0, u1, v1 of the texture; v0 = top edge
 };
 MCE_COMPONENT(Sprite,
     texture,
@@ -36,13 +38,46 @@ MCE_COMPONENT(Sprite,
     order,
     (layer, Range{-100, 100}),
     flip_x,
-    flip_y)
+    flip_y,
+    (region, Help{"texture rect [u0, v0, u1, v1], 0..1, v0 = top; [0, 0, 1, 1] = whole"}))
+
+// Plays a clip of a sprite sheet (.mcsheet) on the Sprite of the same entity: every tick it
+// writes the sheet's texture and the current frame's region into the Sprite. Frames step on the
+// fixed tick (render/sprite_animation.h); a clip's frame events fire as SpriteAnimEvent events
+// (kit/sprite_anim.h) and show in `last_event`. Change `clip` to switch (the new clip starts from
+// its first frame); set `restart` to play the current one again.
+struct AnimatedSprite {
+    asset::AssetRef<asset::SpriteSheet> sheet;
+    FixedString<32> clip;           // empty: the sheet's first clip
+    f32 speed = 1.0f;               // playback rate; 0 holds the frame
+    bool playing = true;
+    bool restart = false;
+    bool finished = false;          // engine-written: a Once clip reached its end
+    u8 pad_ = 0;
+    f64 time = 0.0;                 // engine-written: seconds into the clip
+    u32 frame = 0;                  // engine-written: frame index within the clip
+    u32 events_fired = 0;           // engine-written
+    FixedString<24> last_event;     // engine-written
+    FixedString<32> playing_clip;   // engine-written: the clip `time` belongs to
+};
+MCE_COMPONENT(AnimatedSprite, (sheet, Help{"a .mcsheet sprite sheet"}), (clip, Help{"clip name; empty = the first clip"}),
+              (speed, Range{0, 10}), playing, (restart, Help{"set to play the clip again from its start (the engine clears it)"}),
+              (finished, ReadOnly, Transient), (time, ReadOnly, Transient), (frame, ReadOnly, Transient),
+              (events_fired, ReadOnly, Transient), (last_event, ReadOnly, Transient), (playing_clip, ReadOnly, Transient))
 
 enum class TextAlign : u8 { Left, Center, Right };
 MCE_ENUM(TextAlign, Left, Center, Right)
 
 // World-space text from a cooked font. `height` is the baked glyph height in metres; the layout
-// box is anchored at the entity's position (horizontally by `align`, vertically centered).
+// box is anchored at the entity's position (horizontally by `align`, vertically centered). With
+// `loc_key` the text is that key's string in the player's language (loc::Localization; `text`
+// when the project has no string tables). `wrap_width` > 0 breaks lines at whitespace past that
+// many metres, each line aligned by `align`.
+//
+// The look (M-UI-DATA step 4) is in fractions of `height`, so it scales with the text:
+// `letter_spacing` adds space between letters, `line_height` multiplies the font's line height,
+// `outline_width` > 0 rings every glyph in `outline_color`, and a non-zero `shadow_offset`
+// (+y up) drops a copy in `shadow_color` under the text.
 struct TextLabel {
     asset::AssetRef<asset::Font> font;
     FixedString<64> text;
@@ -52,9 +87,71 @@ struct TextLabel {
     i16 layer = 0;
     TextAlign align = TextAlign::Center;
     u8 pad_ = 0;
+    f32 wrap_width = 0.0f;
+    FixedString<32> loc_key;
+    f32 letter_spacing = 0.0f;
+    f32 line_height = 1.0f;
+    math::Color outline_color = math::Color::black();
+    f32 outline_width = 0.0f;
+    math::Color shadow_color{0.0f, 0.0f, 0.0f, 0.6f};
+    u32 pad2_ = 0;  // keeps shadow_offset 8-aligned without hidden padding (state_hash hashes the bytes)
+    math::vec2 shadow_offset{};
 };
 MCE_COMPONENT(TextLabel, font, text, color, (height, Range{0.05f, 10}, Help{"glyph height in metres"}), order,
-              (layer, Range{-100, 100}), align)
+              (layer, Range{-100, 100}), align, (wrap_width, Range{0, 1000}, Help{"metres; 0 = one line"}),
+              (loc_key, Help{"string table key; the text in the player's language replaces 'text'"}),
+              (letter_spacing, Range{-0.5f, 2}, Help{"extra space between letters, a fraction of the height"}),
+              (line_height, Range{0.5f, 4}, Help{"multiplies the font's line height (wrapped and multi-line text)"}),
+              outline_color, (outline_width, Range{0, 0.5f}, Help{"outline thickness, a fraction of the height; 0 = none"}),
+              shadow_color, (shadow_offset, Help{"drop shadow offset, a fraction of the height (+y up); [0, 0] = none"}))
+
+// A UI document (.mcui) the stock player shows over the game (M-UI-DATA step 2): a HUD, a title,
+// a pause or a win screen. Gameplay never touches the widgets; it talks to them through data:
+// toggle `visible` to show or hide the screen, give its widgets "bind": "Component/field" to show a
+// field (read from this entity when it has that component, else from the first entity that does),
+// and read the input actions its widgets name ("action"): a confirmed button presses its action for
+// one tick, a slider / toggle / tabs change presses its action with x = the new value. Those actions
+// travel in the tick's InputState exactly as an -input script line "<tick> <Action>" would, so a
+// script replays a run (an action is in the snapshot only on its press and release ticks: ask
+// has_action() before reading it). Screens stack by `order`
+// (higher on top); a visible modal screen takes focus and switches input to the "UI" action map.
+// `theme` (a .mcuitheme, M-UI-DATA step 3) restyles the document for this scene, in place of the
+// theme the document names: one menu document, a different look per scene.
+struct UiScreen {
+    asset::AssetRef<asset::UiDocument> document;
+    i32 order = 0;
+    bool visible = true;
+    u8 pad_[3] = {};
+    asset::AssetRef<asset::UiTheme> theme;
+};
+MCE_COMPONENT(UiScreen, (document, Help{"a .mcui UI document"}), (order, Range{-100, 100}, Help{"higher draws on top"}),
+              (visible, Help{"shown and fed input while set"}),
+              (theme, Help{"a .mcuitheme; null: the theme the document names, or the default look"}))
+
+// A screen's navigation as data (M-UI-DATA demo): on the same entity as a UiScreen, the kit's
+// `kit_ui_flow` system shows it when `show_on` is pressed, hides it when `hide_on` is pressed, and
+// loads `scene` (scene::request_change) when `load_on` is pressed; the actions come from the game's
+// input map or the widgets of any screen ("action" in .mcui). While a `pause` screen is visible the
+// world's ticks are held (World::set_held): gameplay, physics and audio stop until it hides. A title
+// menu is a visible pause screen hidden by "Play"; a pause menu one shown by "Pause" and hidden by
+// "Resume" (its Cancel action too). All of it runs in the sim, so an -input script replays it.
+struct UiFlow {
+    asset::AssetRef<asset::Scene> scene;
+    FixedString<32> show_on;
+    FixedString<32> hide_on;
+    FixedString<32> load_on;
+    FixedString<32> quit_on;
+    bool pause = false;
+    bool keep_audio = false;
+    u8 pad_[2] = {};
+};
+MCE_COMPONENT(UiFlow, (scene, Help{"the scene load_on loads (null: none)"}),
+              (show_on, Help{"an input action that shows this screen, e.g. Pause"}),
+              (hide_on, Help{"an input action that hides it, e.g. Resume"}),
+              (load_on, Help{"an input action that loads 'scene', e.g. Restart"}),
+              (quit_on, Help{"an input action that ends the game (scene::request_quit), e.g. Quit"}),
+              (pause, Help{"hold the game (systems, physics, audio) while this screen is visible"}),
+              (keep_audio, Help{"with 'pause': the sound goes on while held (playing sources, Sfx triggers, music fades); menu clicks and the screen's own SfxTrigger play"}))
 
 // The view a player renders from: the first `primary` camera in ECS order, at its entity's
 // position (rotation about +Z included).
@@ -201,7 +298,7 @@ struct SequencePlayer {
     u32 pad_ = 0;
 };
 MCE_COMPONENT(SequencePlayer, sequence, name, (active, Save), (anchored, Save, ReadOnly), (step, Save, ReadOnly),
-              (elapsed, Save, ReadOnly), (anchor, Save, ReadOnly))
+              (elapsed, Save, ReadOnly), (anchor, Save, ReadOnly, WorldPoint))
 
 enum class PathStatus : u8 { Idle, Moving, Arrived, NoPath };
 MCE_ENUM(PathStatus, Idle, Moving, Arrived, NoPath)
@@ -235,5 +332,60 @@ MCE_COMPONENT(PathAgent, (target, Help{"world point to walk to"}), (speed, Range
               (repath_countdown, ReadOnly, Transient), (waypoint, ReadOnly, Transient),
               (waypoint_count, ReadOnly, Transient), (truncated, ReadOnly, Transient),
               (planned_target, ReadOnly, Transient), (waypoints, ReadOnly, Transient))
+
+// Scene-wide settings (M-DATA-REACH 3): the first WorldSettings in ECS order is applied at
+// Startup by kit::install_stock (stock.h) to the 2D and 3D physics worlds. One per scene; the
+// MCP project_* tools and the editor's Project Settings panel put it on an entity named
+// "World Settings".
+struct WorldSettings {
+    math::vec2 gravity_2d{0.0f, -9.81f};     // m/s^2 of physics2d's World2D
+    math::vec3 gravity_3d{0.0f, -9.81f, 0.0f};  // m/s^2 of kit3d's Physics3D world
+    u32 pad_ = 0;
+};
+MCE_COMPONENT(WorldSettings, (gravity_2d, Help{"2D physics gravity, m/s^2"}), (gravity_3d, Help{"3D physics gravity, m/s^2"}))
+
+// One Luau script a scene runs as a system (M-SCRIPT 1, ADR-0041): a cooked .luau asset whose
+// update() runs once per fixed tick in `phase` (Pre: FixedUpdate_Pre, before physics; Post:
+// FixedUpdate_Post, after it). Scripts of a phase run by `order`, then in ECS order. The stock
+// hosts (mce_player, play-in-editor, MCP run_headless) run them where MCE_WITH_SCRIPT is on
+// (mce/script/scene_scripts.h); by convention the entities are named "Script: <name>" and sit next
+// to the World Settings. The set is read again whenever it changes (a scene change, an edit).
+enum class ScriptPhase : u8 { Pre, Post };
+MCE_ENUM(ScriptPhase, Pre, Post)
+
+struct ScriptSystem {
+    asset::AssetRef<asset::Script> script;
+    i32 order = 0;
+    ScriptPhase phase = ScriptPhase::Pre;
+    bool enabled = true;
+    bool during_cutscenes = false;
+    u8 pad_[1]{};
+};
+MCE_COMPONENT(ScriptSystem, (script, Help{"the .luau script; its update() runs every fixed tick"}),
+              (order, Help{"scripts of a phase run lowest first; ties in ECS order"}),
+              (phase, Help{"Pre: before physics; Post: after physics"}), (enabled, Help{"off: the script is not loaded"}),
+              (during_cutscenes, Help{"on: the script keeps running while a cutscene holds the game (never under a pause hold); "
+                                      "scripts with this on run after the others of their phase"}))
+
+// Per-entity numbers for scripts (M-SCRIPT 6). A script keeps nothing between ticks, and a game
+// with no C++ cannot define its own components, so this is where it writes what it must remember:
+// a jump buffer, a coyote timer, a state number. `v` has 16 slots a script names however it likes
+// (mce.field("ScriptVars", "v") gives the array; read it with mce.get, write it with mce.set).
+// Saved, hashed and replayed like any component, so the rule "no state between ticks" still holds.
+struct ScriptVars {
+    f32 v[16] = {};
+};
+MCE_COMPONENT(ScriptVars, (v, Save, Help{"16 numbers a script uses as its per-entity memory"}))
+
+// Named constants a scene sets per entity for its scripts (M-SCRIPT4 3): `names` lists the name of v[0],
+// v[1], ... separated by spaces or commas ("speed jump_height gravity"), and mce.param(e, "speed")
+// reads the matching number. Authored in the scene (the editor, MCP or the scene file), never written
+// by a script, so one script serves many entities with different tuning.
+struct ScriptParams {
+    FixedString<96> names{};
+    f32 v[8] = {};
+};
+MCE_COMPONENT(ScriptParams, (names, Help{"parameter names, space or comma separated: the name of v[0], v[1], ..."}),
+              (v, Help{"the values of the named parameters (at most 8)"}))
 
 }  // namespace mce::kit

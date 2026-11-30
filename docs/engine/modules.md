@@ -92,7 +92,8 @@ writes `-save` slots, and with `-headless 1 -ticks N` prints the World state has
 The command line is the convar set: `-help` prints it (usage line, then every convar with its
 type, default and help; `console::print_help`), `-frames N` ends a windowed run on frame N and
 `-capture_tick N` on the first frame after sim tick N (so a moment of the simulation can be
-captured whatever the frame rate), `-capture <file.ppm>` writes that last frame (a relative path
+captured whatever the frame rate; the sim holds on that tick and the frame is drawn without
+interpolation, so a capture repeats exactly), `-capture_ticks a,b,c` captures several moments in one run, `-capture <file.ppm>` writes that last frame (a relative path
 is taken from the working directory; missing directories are created). Headless runs take
 `-ticks N`; `-frames` and `-capture` are windowed-only and headless runs warn when they are set.
 
@@ -207,7 +208,7 @@ None of the non-GPU tests above need a display.
 - Windows has no stock-tool module loading either (no umbrella): there the per-project
   `<game>_editor`, `<game>_mcp` and `<game>_cook` executables of `mce_add_project`, which compile the
   game in, are the only way the tools know a game's components.
-- Rebinding persistence (`InputSystem::save_bindings`) is not wired into the player runtime, and
-  the runtime does not hot-reload a re-cooked input map.
+- The runtime does not hot-reload a re-cooked input map. (Rebinding persistence is wired: the player
+  keeps `settings.cfg` and `<app>.bindings` in the save folder, M-ACCESS.)
 - Crash reporting gaps from packaging v2: the Windows path has not been run, Windows `abort()`
   leaves no report, POSIX unwinds only the crashing thread, and reports are not uploaded.

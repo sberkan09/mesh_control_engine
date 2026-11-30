@@ -60,6 +60,33 @@ Rules that keep the layout working:
 at configure time, so after changing it, reconfigure. `games` lists the game ids the project
 builds (one today). `plugins` is reserved.
 
+`budgets` (optional) sets the performance limits per target: `desktop`, `mobile` and `web`. A limit the
+file leaves out keeps the engine's default, and 0 means no limit.
+
+```json
+"budgets": { "mobile": { "draws": 300, "frame_ms": 33.3, "texture_size": 2048 } }
+```
+
+The fields are:
+- Times in milliseconds, judged on a capture's p95: `frame_ms`, `sim_ms`, `render_ms`, `gpu_ms`.
+- Counters, judged on a capture's worst frame: `draws`, `triangles`, `sprites`, `upload_bytes`, `heap_allocations`.
+- Static limits, read from the files: `sprite_textures` (distinct sprite textures in one scene; each is its own
+  draw batch) and `texture_size` (the largest image edge).
+
+The defaults are 60 fps on desktop and web and 30 fps on a phone, with 3000, 1000 and 400 draws, and
+largest images of 8192, 4096 and 2048 pixels. Over MCP, `project_get` shows each target's budget in force
+(`budgets_in_force`), `project_set` checks the limits before writing them, and `project_check` with
+`"target": "mobile"` judges the project against that target's budget (chapter 14). Times come from the
+machine that measured them; counters carry across machines.
+
+The editor's **Project Settings** panel edits the title and the start scene (a combo of the
+project's scenes) and saves the file; over MCP, `project_get` / `project_set` do the same and check
+the values before writing (chapter 14). The same panel edits the open scene's **World Settings**:
+the `WorldSettings` component (2D and 3D gravity, `gravity_2d` and `gravity_3d`) on an entity named
+"World Settings". The stock player, play-in-editor and MCP `run_headless` apply the first
+`WorldSettings` in the scene to the physics worlds at the first tick, so a zero-gravity space game
+or a heavy platformer needs no game code.
+
 ## 2.3 The CMake call
 
 `CMakeLists.txt` is one call:
@@ -125,10 +152,23 @@ run the SDK's tools with the module loaded. The outputs land in `MyGame/build/` 
 
 | What | Where |
 |---|---|
-| Save slots (`-save <slot>`) | `~/.local/share/MCE/<app>/saves/` on Linux and macOS (`$XDG_DATA_HOME` if set), `%LOCALAPPDATA%\MCE\<app>\saves\` on Windows; `-save_dir` overrides |
-| Crash reports | `~/.local/share/MCE/<app>/crashes/` or `%LOCALAPPDATA%\MCE\<app>\crashes\`; `-crash_dir` overrides, `-crash_reports 0` disables |
+| Save slots (`-save <slot>`) | `<data>/MCE/MCE/saves/`, where `<data>` is the per-user folder in the table below; `-save_dir <dir>` replaces the whole folder. The player logs the one it uses at start (`save folder ...`, info level) |
+| Crash reports | `<data>/MCE/<app>/crashes/`; `-crash_dir` overrides, `-crash_reports 0` disables |
 | Editor dock layout | `mce_editor.ini` in the working directory (`-editor.ini` changes it, empty disables) |
 | Editor autosaves | `<Project>/.mce/autosave/<path under assets/>.autosave` |
+
+`<data>` is the per-user data folder:
+
+| OS | `<data>` | Override |
+|---|---|---|
+| Linux, macOS | `$XDG_DATA_HOME` when set and not empty, else `$HOME/.local/share` (`.` when there is no `HOME`) | set `XDG_DATA_HOME`, e.g. `XDG_DATA_HOME=/tmp/mce my_game` in a container where `HOME` is `/root` |
+| Windows | `%LOCALAPPDATA%` | set `LOCALAPPDATA` |
+| Android | the app's private files folder (`/data/data/<package>/files`) | none |
+| iOS | `$HOME/Library/Application Support` inside the app's container | none |
+
+The engine reads these variables itself (it does not use SDL's preference folder, so SDL's own variables
+do not matter). Whatever the OS, `-save_dir <dir>` wins over all of
+this, for the slots and for the other files that live with them (`settings.cfg`, entitlements).
 
 `<app>` is the `app_name` the host passes, which the template sets to the project name.
 

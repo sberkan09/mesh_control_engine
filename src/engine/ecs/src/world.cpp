@@ -1,6 +1,7 @@
 #include "mce/ecs/world.h"
 
 #include "mce/app.h"
+#include "mce/ecs/replicated.h"  // registers NetReplicated / NetOwner with mce_refl wherever mce_ecs links
 #include "mce/hash.h"
 
 namespace mce {
@@ -141,6 +142,12 @@ Entity Commands::spawn() {
 
 void Commands::destroy(Entity e) { record(Op::Destroy, e, ecs::kInvalidComponent, 0); }
 
+void Commands::set_raw(Entity e, ecs::ComponentId c, const void* value) {
+    const u32 size = world_.component(c).size;
+    void* p = record(Op::Set, e, c, size);
+    if (size) std::memcpy(p, value, size);
+}
+
 void Commands::spawn_raw(Entity reserved, Span<const ecs::RawComponent> components) {
     usize bytes = 0;
     for (const ecs::RawComponent& rc : components) bytes += 8 + align_up(world_.component(rc.id).size, 8);
@@ -158,7 +165,7 @@ void Commands::spawn_raw(Entity reserved, Span<const ecs::RawComponent> componen
 
 World::World(mem::IAllocator& alloc)
     : alloc_(alloc), components_(alloc), component_ids_(alloc), hooks_(alloc), generations_(alloc), locations_(alloc),
-      free_list_(alloc), tables_(alloc), table_index_(alloc), system_names_all_(alloc), destroy_hooks_(alloc),
+      free_list_(alloc), tables_(alloc), table_index_(alloc), system_names_all_(alloc), destroy_hooks_(alloc), tick_clamp_hooks_(alloc),
       events_(alloc), events_ordered_(alloc), resources_(alloc), commands_(*this) {
     for (usize i = 0; i < kPhaseCount; ++i) {
         systems_[i] = Array<SystemEntry>(alloc);
@@ -239,6 +246,16 @@ void World::spawn_raw(Entity e, Span<const ecs::RawComponent> components) {
 void World::destroy(Entity e) {
     assert_not_in_phase("destroy");
     destroy_now(e);
+}
+
+void World::destroy_all() {
+    assert_not_in_phase("destroy_all");
+    Array<Entity> all(alloc_);
+    all.reserve(alive_count_);
+    for (u32 i = 0; i < generations_.size(); ++i)
+        if (locations_[i].table != kNoTable) all.push_back(Entity{i, generations_[i]});
+    // Children go with their parents (the hierarchy's destroy hook): destroy_now skips the dead.
+    for (Entity e : all) destroy_now(e);
 }
 
 void World::destroy_now(Entity e) {
@@ -385,6 +402,37 @@ void World::add_system(Phase phase, const char* name, SystemFn fn, const char* a
     system_name_cache_[static_cast<usize>(phase)].push_back(name);
 }
 
+void World::add_system_first(Phase phase, const char* name, SystemFn fn) {
+    assert_not_in_phase("add_system_first");
+    bool dup = false;
+    for (const SystemEntry& s : systems_[static_cast<usize>(phase)]) dup = dup || StringView(s.name) == StringView(name);
+    MCE_ASSERT_MSG(!dup, "add_system_first: the system is already registered in this phase");
+    const auto id = static_cast<u16>(system_names_all_.size());
+    system_names_all_.push_back(name);
+    systems_[static_cast<usize>(phase)].insert(0, SystemEntry{name, fn, id});
+    system_name_cache_[static_cast<usize>(phase)].insert(0, name);
+}
+
+void World::run_when_held(Phase phase, const char* name) {
+    bool found = false;
+    for (SystemEntry& e : systems_[static_cast<usize>(phase)])
+        if (StringView(e.name) == StringView(name)) {
+            e.when_held = true;
+            found = true;
+        }
+    MCE_ASSERT_MSG(found, "run_when_held: no such system in that phase");
+}
+
+void World::run_during_cutscenes(Phase phase, const char* name) {
+    bool found = false;
+    for (SystemEntry& e : systems_[static_cast<usize>(phase)])
+        if (StringView(e.name) == StringView(name)) {
+            e.when_cutscene = true;
+            found = true;
+        }
+    MCE_ASSERT_MSG(found, "run_during_cutscenes: no such system in that phase");
+}
+
 Span<const char* const> World::system_names(Phase phase) const {
     return system_name_cache_[static_cast<usize>(phase)].span();
 }
@@ -422,7 +470,11 @@ void World::run_phase(Phase phase, Frame& frame) {
     frame.phase = phase;
     in_phase_ = true;
     Array<SystemEntry>& list = systems_[static_cast<usize>(phase)];
+    const bool fixed = phase == Phase::FixedUpdate_Pre || phase == Phase::FixedUpdate_Physics || phase == Phase::FixedUpdate_Post;
     for (usize i = 0; i < list.size(); ++i) {
+        // Read per system: a hold set mid-phase holds the rest.
+        if (fixed && held_ && !list[i].when_held) continue;
+        if (fixed && cutscene_held_ && !list[i].when_held && !list[i].when_cutscene) continue;
         current_system_ = list[i].id;
         current_phase_ = static_cast<u16>(phase);
         current_slot_ = static_cast<u16>(i);
@@ -618,6 +670,7 @@ void World::clamp_change_ticks() {
     }
     for (auto& list : systems_)
         for (SystemEntry& s : list) clamp(s.last_run);
+    for (TickClampFn fn : tick_clamp_hooks_) fn(*this);
     last_tick_clamp_ = now;
 }
 

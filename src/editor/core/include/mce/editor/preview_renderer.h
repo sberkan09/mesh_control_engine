@@ -9,7 +9,10 @@
 #include "mce/editor/viewport2d.h"
 #include "mce/kit/kit3d_extract.h"
 #include "mce/kit/sprite_extract.h"
+#include "mce/kit/render_textures.h"
+#include "mce/kit/views.h"
 #include "mce/render/asset_upload.h"
+#include "mce/ui/ui.h"
 
 namespace mce::editor {
 
@@ -24,6 +27,14 @@ struct OverlayLine {
 // in texture order).
 struct ProbeBake {
     Entity entity;
+    Array<u8> rgba;
+};
+
+// The irradiance volume's bake (PreviewRenderer::bake_gi): the GiVolume3D's entity and its volume as
+// one RGBM layer of render::gi_volume_size() texels, rows in texture order.
+struct GiBake {
+    Entity entity;
+    u32 width = 0, height = 0;
     Array<u8> rgba;
 };
 
@@ -56,8 +67,34 @@ public:
     // Records, submits and reads back by itself: call it outside any command recording. Fails
     // without a 3D path, without probes, or when the environment does not turn sky_ibl on.
     Result<void> bake_probes(World& world, Array<ProbeBake>& out);
+    // Fills the first enabled GiVolume3D of `world` (ignoring its current bake) with every mesh of the
+    // world, then re-captures every probe twice more (two more bounces), and reads the volume back
+    // into `out`. Records, submits and reads back by itself: call it outside any command recording.
+    // Fails without a 3D path or without a volume.
+    Result<void> bake_gi(World& world, GiBake& out);
+    // M-VIEWS: play-in-editor through the game's views. False when the world has no enabled
+    // CameraView (the caller then draws its single camera as before; only the clears of new
+    // render textures were recorded).
+    bool record_views(rhi::CommandBuffer& cmd, World& world, rhi::TextureHandle target, rhi::Extent2D size, math::Color clear);
+    // Releases the renderer's view slots (play stopped); cheap when none is held.
+    void release_views() {
+        renderer_.release_views();
+        render_textures_.release();
+    }
     // The primary Camera3DComponent's view of `world` (false: none, or no 3D path).
     bool game_camera_3d(World& world, render::Camera3D& out);
+
+    // The UI document preview's pieces (ui_document_editor.h): the mounted assets, the extract that
+    // loads their fonts, the built-in UI skin (made on first use) and a count that moves whenever the
+    // content is remounted, so what was built from it is built again.
+    asset::AssetSystem* assets() const { return assets_; }
+    kit::SpriteExtract& sprites() { return extract_; }
+    const ui::Skin* ui_skin();
+    u64 content_generation() const { return generation_; }
+    // Clears `target` to `clear` and draws `batch` (begun with render::compute_screen_view) into it.
+    void record_screen(rhi::CommandBuffer& cmd, const render::SpriteBatch& batch, rhi::TextureHandle target, math::Color clear) {
+        record_batch(cmd, batch, target, clear, false);
+    }
 
     render::Renderer& renderer() { return renderer_; }
     const render::BatchStats& last_stats() const { return stats_; }
@@ -76,10 +113,15 @@ private:
 
     kit::SpriteExtract extract_;
     kit::Kit3DExtract extract3d_;
+    Array<kit::ViewEntry> views_;  // record_views', reused frame to frame
+    kit::RenderTextures render_textures_;  // play's RenderTexture components (M-VIEWS 3)
     bool three_d_ = false, three_d_failed_ = false;
     asset::AssetSystem* assets_ = nullptr;
     render::BatchStats stats_;
     render::Scene3D::Stats stats3d_;
+    ui::BuiltinSkin ui_skin_;
+    bool ui_skin_ready_ = false, ui_skin_failed_ = false;
+    u64 generation_ = 0;
 };
 
 // True when `world` holds kit3d content to draw in 3D (a Camera3DComponent or a MeshRef).

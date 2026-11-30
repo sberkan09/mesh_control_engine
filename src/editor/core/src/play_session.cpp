@@ -5,6 +5,10 @@
 #include "mce/input/default_map.h"
 #include "mce/input/ecs.h"
 #include "mce/input/input_system.h"
+#include "mce/kit/stock.h"
+#if MCE_HAS_SCRIPT
+#include "mce/script/scene_scripts.h"
+#endif
 #include "mce/kit/kit3d.h"
 #include "mce/kit/particles.h"
 #include "mce/kit/sequence.h"
@@ -91,9 +95,10 @@ Result<void> PlaySession::enter(EditorProject& project, const SceneDocument& doc
     input::install(*world_);
     physics::install_physics2d(*world_);
     audio::install(*world_, *audio_, clips_.get());
-    kit::install_particles(*world_, assets);
-    kit::install_sequences(*world_, assets);
-    kit::install_kit3d(*world_, assets);
+    kit::install_stock(*world_, assets);
+#if MCE_HAS_SCRIPT
+    script::install_scene_scripts(*world_, assets);  // the scene's ScriptSystems, as mce_player
+#endif
     if (g_game_install) {
         if (Result<void> r = g_game_install(*world_); !r) {
             diags.error(r.error().code, rel.view(), 0, 0, kStage, "the game's install() failed");
@@ -112,6 +117,10 @@ Result<void> PlaySession::enter(EditorProject& project, const SceneDocument& doc
         return r;
     }
     scene::pump_streaming(*world_, scene::PumpMode::Settle);
+    assets_ = assets;
+    scene::SceneChange& change = world_->set_resource(scene::SceneChange{});
+    change.current.assign(rel.view());
+    change.current_guid = doc.guid();
     if (!scratch_) scratch_ = mem::make_unique<mem::LinearArena>(mem::heap(), mem::heap(), 16 * MiB, "editor.play");
     state_ = State::Playing;
     accumulator_ = 0.0;
@@ -135,6 +144,7 @@ void PlaySession::stop() {
     audio_.reset();
     input_.reset();
     entities_.clear();
+    assets_ = nullptr;
     if (state_ != State::Stopped) MCE_LOG_INFO("editor: play stopped after {} ticks", ticks_);
     state_ = State::Stopped;
     accumulator_ = 0.0;
@@ -162,6 +172,16 @@ void PlaySession::tick_once(u64 close_us) {
     scene::pump_streaming(*world_);
     world_->tick(kTickDt, ticks_);
     ++ticks_;
+    // A scene change the game asked for this tick (scene::request_change), as mce_player applies it.
+    if (Result<bool> changed = scene::apply_change(*world_, *assets_, &entities_); !changed) {
+        FixedString<512> why;
+        format_error(changed.error(), why);
+        MCE_LOG_ERROR("editor: play: the scene change failed: {}", why.view());
+    }
+    if (scene::take_quit_request(*world_)) {  // the game's Quit pauses play mode (the editor stays open)
+        MCE_LOG_INFO("editor: play: the game asked to quit at tick {}; paused", ticks_);
+        pause();
+    }
     audio_->update();  // the Silent backend mixes one block per call (mce_player -headless)
     if (own_arena) mem::set_frame_arena(prev);
 }

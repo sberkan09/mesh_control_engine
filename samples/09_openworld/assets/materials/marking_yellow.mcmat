@@ -1,0 +1,27 @@
+{
+ "format": "mce-material",
+ "version": 1,
+ "guid": "a726817a-2804-5862-b79e-fa8fb6896f56",
+ "name": "marking_yellow",
+ "base_color": [
+  0.95,
+  0.74,
+  0.12,
+  1.0
+ ],
+ "retro_reflect": 0.6,
+ "metallic": 0.0,
+ "roughness": 0.6,
+ "emissive": [
+  0,
+  0,
+  0
+ ],
+ "alpha_mode": "mask",
+ "alpha_cutoff": 0.5,
+ "double_sided": false,
+ "unlit": false,
+ "textures": {
+  "base_color": "guid:0f6f5cfb-6805-5b03-b7c1-d656cdb809e5"
+ }
+}

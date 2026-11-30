@@ -37,4 +37,4 @@ public class MceActivity extends SDLActivity {
         if (any) out.add(cur.toString());
         return out.toArray(new String[0]);
     }
-@BILLING@@ADS@@REVIEW@@HAPTICS@}
+@BILLING@@ADS@@FIREBASE@@GAMES@@REVIEW@@HAPTICS@@ACCESS@}

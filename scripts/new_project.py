@@ -6,6 +6,7 @@ that compiles, cooks and ships through the one-command pipeline.
     python3 scripts/new_project.py MyGame --game hero --title "My Game"
     python3 scripts/new_project.py Probe --dest build/x    # anywhere (the build's template probe)
     python3 scripts/new_project.py MyNovel --template novel  # a visual novel on mce_kit_novel
+    python3 scripts/new_project.py MyScripts --template script  # Luau scripts and data: no C++, no compiler
 
 The engine's CMake adds every projects/<name>/ directory, so after `cmake --preset <preset>` the
 targets <game> (host), <game>_game (module) and <game>_cook exist. Ship with
@@ -28,10 +29,10 @@ import zlib
 # with the SDK: share/mce/scripts/new_project.py beside share/mce/templates/project and VERSION.
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 TEMPLATES = ROOT / "templates"
-# A template other than "project" is an overlay: templates/project first, then its own files over it.
-TEMPLATE_CHOICES = ("project", "novel")
+# "script" stands alone (Luau scripts and data, no C++ and no CMake); any other is an overlay: templates/project first, then its own files over it.
+TEMPLATE_CHOICES = ("project", "novel", "script")
 IN_ENGINE_TREE = (ROOT / "CMakeLists.txt").is_file()
-TEXT_SUFFIXES = {".txt", ".md", ".cpp", ".h", ".mceproj", ".mcscene", ".mceasset", ".gitignore", ".json"}
+TEXT_SUFFIXES = {".txt", ".md", ".cpp", ".h", ".mceproj", ".mcscene", ".mceasset", ".gitignore", ".json", ".mcuitheme", ".mcui", ".mcsheet"}
 
 
 def game_id(name):
@@ -90,6 +91,98 @@ def novel_guide_pixel(x, y):  # a soft silhouette: a head over shoulders
     body = y >= 24 and abs(dx) <= 6 + (y - 24) // 3
     return (236, 214, 190, 255) if head else (120, 92, 140, 255) if body else (0, 0, 0, 0)
 
+# The starter themes' sprite skins (M-UI-DATA step 7): a 64 x 16 sheet per theme with a white
+# block (region 0, flat quads: the middle of an 8 x 8 block, so linear filtering never reaches the
+# transparent texels around it), a panel (region 1, x 16) and a button (region 2, x 40), each
+# 16 x 16 with a gap between them and drawn in greys so the theme's palette tints them. The
+# .mcsheet beside each names the regions.
+SKIN_SIZE = (64, 16)
+
+
+def rounded_alpha(x, y, radius):
+    """Coverage of a 16 x 16 cell's rounded rect at pixel (x, y), 4 x 4 supersampled."""
+    hits = 0
+    for sy in range(4):
+        for sx in range(4):
+            px, py = x + (sx + 0.5) / 4, y + (sy + 0.5) / 4
+            cx = min(max(px, radius), 16 - radius)
+            cy = min(max(py, radius), 16 - radius)
+            hits += (px - cx) ** 2 + (py - cy) ** 2 <= radius * radius
+    return hits / 16
+
+
+def pixel_cell(kind, x, y):
+    edge = x in (0, 15) or y in (0, 15)
+    if kind == "button":
+        if (x in (0, 15)) and (y in (0, 15)):
+            return (0, 0, 0, 0)  # notched corners
+        if edge:
+            return (24, 22, 30, 255)
+        if y == 1 or (x == 1 and y < 14):
+            return (255, 255, 255, 255)
+        if y >= 13 or x == 14:
+            return (150, 150, 150, 255)
+        return (225, 225, 225, 255)
+    if edge:
+        return (24, 22, 30, 255)
+    if x == 1 or y == 1:
+        return (255, 255, 255, 255)
+    if x == 14 or y == 14:
+        return (180, 180, 180, 255)
+    return (255, 255, 255, 255)
+
+
+def clean_cell(kind, x, y):
+    a = rounded_alpha(x, y, 6.0 if kind == "panel" else 5.0)
+    if kind == "button" and y >= 14:
+        return (205, 205, 205, int(255 * a))  # a soft bottom lip
+    return (255, 255, 255, int(255 * a))
+
+
+def story_cell(kind, x, y):
+    a = rounded_alpha(x, y, 3.0)
+    inner = min(x, y, 15 - x, 15 - y)
+    if kind == "panel":
+        if inner == 0:
+            v = 120  # an ink rule
+        elif inner == 3 and 3 <= x <= 12 and 3 <= y <= 12:
+            v = 190  # a second, finer rule inside it
+        else:
+            v = 255  # the middle stretches, so it stays flat
+        return (v, v, v, int(255 * a))
+    if inner == 0:
+        v = 110
+    elif y == 1:
+        v = 255
+    elif y >= 13:
+        v = 185
+    else:
+        v = 232
+    return (v, v, v, int(255 * a))
+
+
+SKIN_CELLS = {"PIXEL": pixel_cell, "CLEAN": clean_cell, "STORY": story_cell}
+
+
+def skin_pixel(theme):
+    cell = SKIN_CELLS[theme]
+
+    def pixel(x, y):
+        if x < 16:
+            return (255, 255, 255, 255) if x < 8 and y < 8 else (0, 0, 0, 0)
+        if 16 <= x < 32:
+            return cell("panel", x - 16, y)
+        if 40 <= x < 56:
+            return cell("button", x - 40, y)
+        return (0, 0, 0, 0)
+
+    return pixel
+
+
+def texture_sidecar(guid, filter_mode):
+    return ('{\n  "guid": "%s",\n  "importer": "texture",\n  "importer_version": 1,\n'
+            '  "settings": { "srgb": true, "mips": false, "filter": "%s" }\n}\n' % (guid, filter_mode))
+
 
 def story_compiler():
     """tools/story/story_compile.py in the engine tree, beside this script in the SDK."""
@@ -110,7 +203,8 @@ def main():
     ap.add_argument("--game", help="game id (default: the name in snake_case)")
     ap.add_argument("--title", help="window title (default: the name)")
     ap.add_argument("--template", choices=TEMPLATE_CHOICES, default="project",
-                    help="project: the 2D starter (default); novel: a visual novel on the novel kit")
+                    help="project: the 2D starter (default); novel: a visual novel on the novel kit; "
+                         "script: a game of Luau scripts and data, no C++ and no compiler")
     ap.add_argument("--dest", default=str(ROOT / "projects") if IN_ENGINE_TREE else os.getcwd(),
                     help="parent directory (default: projects/ in the engine tree, the current directory with the SDK)")
     ap.add_argument("--seed", type=int, help="derive the GUIDs from this seed (reproducible output)")
@@ -141,7 +235,14 @@ def main():
         "@GUID_TEX_BLOCK@": new_guid(),
         "@GUID_TEX_GROUND@": new_guid(),
         "@GUID_FONT@": new_guid(),
+        "@GUID_SCRIPT@": new_guid(),
+        "@GUID_UI_OPTIONS@": new_guid(),  # assets/ui/options.mcui, the stock options screen (M-ACCESS)
     }
+    # The starter themes (M-UI-DATA step 7): assets/ui/themes/{pixel,clean,story}.mcuitheme and their fonts.
+    for theme in ("PIXEL", "CLEAN", "STORY"):
+        for token in (f"@GUID_THEME_{theme}@", f"@GUID_FONT_{theme}@", f"@GUID_FONT_{theme}_TITLE@", f"@GUID_SKIN_{theme}@",
+                      f"@GUID_SKIN_TEX_{theme}@"):
+            tokens[token] = new_guid()
 
     def stamp(text):
         for k, v in tokens.items():
@@ -149,7 +250,9 @@ def main():
         return text
 
     files = {}  # relative path -> source; an overlay's file replaces the base template's
-    for template in ["project"] + ([args.template] if args.template != "project" else []):
+    script_project = args.template == "script"
+    bases = ["script"] if script_project else ["project"] + ([args.template] if args.template != "project" else [])
+    for template in bases:
         root = TEMPLATES / template
         if not root.is_dir():
             print(f"new_project: the {template} template is missing ({root})", file=sys.stderr)
@@ -168,6 +271,17 @@ def main():
         written += 1
 
     tex = out / "assets" / "textures"
+    if script_project:
+        tex.mkdir(parents=True, exist_ok=True)
+        (tex / "block.png").write_bytes(png(16, 16, block_pixel))
+        (tex / "block.png.mceasset").write_text(sidecar(tokens["@GUID_TEX_BLOCK@"]), encoding="utf-8", newline="\n")
+        written += 2
+        print(f"new_project: {args.name} (a script game) -> {out} ({written} files)")
+        if IN_ENGINE_TREE:
+            print(f"  cook: build/<preset>/tools/cook/mce_cook {out} --pack    play: mce_player -pack {out}/assets.mce")
+        else:
+            print(f"  build: mce build {out}    play: mce play {out}    edit: mce editor {out}")
+        return 0
     tex.mkdir(parents=True, exist_ok=True)
     if args.template == "novel":
         # The novel's art by the kit's path conventions: a background layer and the guide's sprite.
@@ -181,6 +295,16 @@ def main():
     for rel, data, guid in art:
         (tex / rel).write_bytes(data)
         (tex / f"{rel}.mceasset").write_text(sidecar(tokens[guid]), encoding="utf-8", newline="\n")
+        written += 2
+
+    # The starter themes' skin textures (their .mcsheet files come from the template).
+    themes = out / "assets" / "ui" / "themes"
+    for theme in SKIN_CELLS:
+        name = f"{theme.lower()}_skin.png"
+        (themes / name).write_bytes(png(*SKIN_SIZE, skin_pixel(theme)))
+        (themes / f"{name}.mceasset").write_text(texture_sidecar(tokens[f"@GUID_SKIN_TEX_{theme}@"],
+                                                                 "nearest" if theme == "PIXEL" else "linear"),
+                                                 encoding="utf-8", newline="\n")
         written += 2
 
     if args.template == "novel":

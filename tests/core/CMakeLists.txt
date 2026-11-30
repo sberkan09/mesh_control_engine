@@ -1,12 +1,14 @@
 mce_add_test(test_core
     SOURCES
         test_app.cpp
+        test_basics.cpp
         test_containers.cpp
         test_convar.cpp
         test_crash.cpp
         test_hash.cpp
         test_math.cpp
         test_memory.cpp
+        test_perf_capture.cpp
         test_result.cpp
         test_state_stack.cpp
     DEPS

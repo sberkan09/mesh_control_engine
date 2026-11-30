@@ -160,3 +160,57 @@ TEST_CASE("world3d: Jolt allocations go through the MCE heap and are released wi
     }
     CHECK(mem::heap_live_allocations() == before);
 }
+
+TEST_CASE("world3d: a height field collides with its triangles, leaves holes open and stays static") {
+    // 9 x 9 samples, 1 m apart from (-4, 0, -4): a plane rising 0.5 m per sample along x, one hole sample.
+    f32 heights[81];
+    for (u32 z = 0; z < 9; ++z)
+        for (u32 x = 0; x < 9; ++x) heights[z * 9 + x] = 0.5f * static_cast<f32>(x);
+    heights[4 * 9 + 6] = kHeightFieldHole;  // sample (6, 4): world (2, -, 0)
+    BodyDesc3D d;
+    d.shape = Shape3D::height_field(Span<const f32>(heights, 81), 9, {-4, 0, -4}, {1, 1, 1});
+    World3D w;
+    REQUIRE(w.create_body(ent(1), d));
+    const auto hit = w.raycast({-1.5f, 10, -2.25f}, {0, -1, 0}, 20.0f);  // x = -1.5: sample 2.5
+    REQUIRE(hit.has_value());
+    CHECK(hit->entity == ent(1));
+    CHECK(hit->point.y == doctest::Approx(1.25f).epsilon(0.01));
+    CHECK_FALSE(w.raycast({2.0f, 10, 0.0f}, {0, -1, 0}, 20.0f).has_value());  // through the hole
+    CHECK(w.raycast({-2.0f, 10, 0.0f}, {0, -1, 0}, 20.0f).has_value());
+
+    // Malformed: too few samples, a count that does not match, zero spacing; dynamic like a mesh.
+    BodyDesc3D bad = d;
+    bad.shape = Shape3D::height_field(Span<const f32>(heights, 9), 3, {}, {1, 1, 1});
+    CHECK_FALSE(w.create_body(ent(2), bad));
+    bad.shape = Shape3D::height_field(Span<const f32>(heights, 80), 9, {}, {1, 1, 1});
+    CHECK_FALSE(w.create_body(ent(2), bad));
+    bad.shape = Shape3D::height_field(Span<const f32>(heights, 81), 9, {}, {0, 1, 1});
+    CHECK_FALSE(w.create_body(ent(2), bad));
+    bad = d;
+    bad.type = BodyType3D::Dynamic;
+    CHECK_FALSE(w.create_body(ent(2), bad));
+}
+
+TEST_CASE("world3d: shift_origin moves every body and character by -delta and keeps velocities") {
+    World3D w;
+    REQUIRE(add_box(w, ent(1), BodyType3D::Static, {10, 0, 0}, {1, 1, 1}));
+    REQUIRE(add_box(w, ent(2), BodyType3D::Dynamic, {20, 50, 0}, {0.5f, 0.5f, 0.5f}));
+    w.set_linear_velocity(ent(2), {3, 0, 0});
+    REQUIRE(w.create_character(ent(3), {-5, 60, 2}));
+    BodyState3D before;
+    REQUIRE(w.body_state(ent(2), before));
+    w.shift_origin({4, 0, -2});
+    CHECK(position_of(w, ent(1)).x == doctest::Approx(6.0f));
+    CHECK(position_of(w, ent(1)).z == doctest::Approx(2.0f));
+    BodyState3D after;
+    REQUIRE(w.body_state(ent(2), after));
+    CHECK(after.position.x == doctest::Approx(before.position.x - 4.0f));
+    CHECK(after.position.y == doctest::Approx(before.position.y));
+    CHECK(after.position.z == doctest::Approx(before.position.z + 2.0f));
+    CHECK(after.linear_velocity.x == doctest::Approx(before.linear_velocity.x));
+    CHECK(position_of(w, ent(3)).x == doctest::Approx(-9.0f));
+    CHECK(position_of(w, ent(3)).z == doctest::Approx(4.0f));
+    w.shift_origin({-4, 0, 2});  // the opposite shift puts everything back
+    CHECK(position_of(w, ent(1)).x == doctest::Approx(10.0f));
+    CHECK(position_of(w, ent(3)).x == doctest::Approx(-5.0f));
+}

@@ -1,6 +1,6 @@
 #pragma once
 // SpriteExtract — the render extract for the starter-kit components (renderer.h: "extract lives
-// with the gameplay kit"). Reads Sprite / TextLabel / TilemapLayer / Camera2DComponent + LocalTransform
+// with the gameplay kit"). Reads Sprite / Skeleton2D slots / TextLabel / TilemapLayer / Camera2DComponent + LocalTransform
 // (WorldTransform when the hierarchy wrote one), plus the ParticleSystem resource's live particles,
 // and fills
 // a SpriteBatch in ECS iteration order (deterministic draw order, FR-RUN-040).
@@ -20,9 +20,13 @@
 #include "mce/asset/asset_system.h"
 #include "mce/ecs/world.h"
 #include "mce/kit/components.h"
+#include "mce/kit/skeleton2d.h"
 #include "mce/render/renderer.h"
 
 namespace mce::kit {
+
+class VideoTextures;
+class RenderTextures;
 
 class SpriteExtract {
 public:
@@ -37,6 +41,9 @@ public:
     void reset(asset::AssetSystem* assets);
 
     void extract(World& world, render::SpriteBatch& batch);
+    // A solid quad of `tint` (linear color) under everything the batch's view sees: the background of a
+    // view that does not own its whole target (a split-screen cell), where a clear would wipe the others.
+    void add_fill(render::SpriteBatch& batch, const math::Color& tint);
 
     // Sprite set for a texture GUID (solid white for a null GUID, magenta for a missing one). With
     // a normal map GUID the set is lit (FR-R2D-090); a normal map that cannot load leaves it unlit.
@@ -47,14 +54,32 @@ public:
 
     // Font for a GUID, or null when it cannot be loaded.
     const render::Font* font(asset::Guid guid);
+    // A UI skin's sprite set for a SpriteSheet GUID (M-UI-DATA): the sheet's texture with the sheet's
+    // regions in its order, each sized in texels (a ui::Style's sprite_region indexes them and its
+    // 9-slice insets are texels). Invalid when the sheet, or the texture it names, cannot load;
+    // `region_count` (optional) is the sheet's region count.
+    render::SpriteSetId ui_sheet_set(asset::Guid sheet, u32* region_count = nullptr);
+    // Draws a VideoPlayer's Sprite with its film (video.h); null (the default) draws the texture.
+    void set_videos(const VideoTextures* videos) { videos_ = videos; }
+    // M-VIEWS 3: a Sprite with ShowRenderTexture draws the render texture instead of its texture.
+    void set_render_textures(const RenderTextures* rts) { render_textures_ = rts; }
 
 private:
+    const VideoTextures* videos_ = nullptr;
+    const RenderTextures* render_textures_ = nullptr;
     struct TextureEntry {
         asset::Guid guid;
         asset::Guid normal;
         asset::AnyHandle handle;
         asset::AnyHandle normal_handle;
         render::SpriteSetId set;
+        Array<render::SpriteRegion> regions;  // [0] = the whole texture; Sprite.region rects after it
+    };
+    struct SheetEntry {
+        asset::Guid guid;
+        asset::AnyHandle texture;
+        render::SpriteSetId set;  // invalid: the sheet or its texture did not load
+        u32 regions = 0;
     };
     struct FontEntry {
         asset::Guid guid;
@@ -73,6 +98,9 @@ private:
         i16 layer = 0;
         bool used = false;
     };
+    // The region index of the texture rect `uv` (u0, v0, u1, v1) in `set`, added on first use;
+    // 0 (the whole texture) for the default rect or a set with no texture of its own.
+    u32 region_index(render::SpriteSetId set, const math::vec4& uv);
     void collect_lights(World& world, render::SpriteBatch& batch);
     void draw_tilemap(const TilemapLayer& layer, math::vec2 origin, math::vec2 offset, render::SpriteBatch& batch);
     void destroy_tilemap(TilemapEntry& e);
@@ -86,11 +114,20 @@ private:
     u32 white_key_ = 0;
     Array<TextureEntry> textures_;
     Array<FontEntry> fonts_;
+    Array<SheetEntry> sheets_;
     Array<TilemapEntry> tilemaps_;
+    // Skeletons for worlds without kit::install_skeleton2d (the editor's edit world).
+    Skeleton2DRegistry skeletons_;
+    Skeleton2DDraws draws_;      // one skeleton's slots, reused
+    Skeleton2DDeform deform_;    // one skeleton's sampled deform offsets, reused
 };
 
 // The first primary Camera2DComponent with a LocalTransform, in ECS order. False (and a default
 // camera at the origin) when the scene has none.
+// Both add a CameraShake2D on the camera entity (effects.h) to the view.
 bool primary_camera(World& world, render::Camera2D& out, f32& pixels_per_meter, math::Color* clear_color = nullptr);
+// The same for one entity's Camera2DComponent, primary or not (a preview from another camera). False
+// (nothing written) when `e` has no LocalTransform + Camera2DComponent.
+bool camera_2d_of(World& world, Entity e, render::Camera2D& out, f32& pixels_per_meter, math::Color* clear_color = nullptr);
 
 }  // namespace mce::kit

@@ -32,6 +32,7 @@ MeshStore::~MeshStore() { shutdown(); }
 void MeshStore::shutdown() {
     for (auto& m : meshes_) destroy(*m);
     meshes_.clear();
+    newest_.clear();
     device_ = nullptr;
 }
 
@@ -91,6 +92,7 @@ ResultV MeshStore::upload(u32 key, u32 generation, Span<const byte> blob, Textur
         g.bounds = {c - e, c + e};
         g.uv_rect = {s.uv_offset[0], s.uv_offset[1], s.uv_scale[0], s.uv_scale[1]};
         g.material = s.material;
+        g.material_ext = view.material_ext(si);
         auto key_of = [&](asset::MaterialSlot slot) {
             const asset::Guid tex = s.material.texture(slot);
             return tex.hi != 0 || tex.lo != 0 ? textures(tex) : ~0u;
@@ -112,6 +114,11 @@ ResultV MeshStore::upload(u32 key, u32 generation, Span<const byte> blob, Textur
                 for (int r = 0; r < 4; ++r) g.inverse_bind.c[c][r] = j.inverse_bind[c * 4 + r];
             g.influences = j.bounds_min[0] <= j.bounds_max[0];
             g.bounds = {{j.bounds_min[0], j.bounds_min[1], j.bounds_min[2]}, {j.bounds_max[0], j.bounds_max[1], j.bounds_max[2]}};
+            g.ragdoll_flags = j.ragdoll_flags;
+            g.ragdoll_radius = j.ragdoll_radius;
+            g.ragdoll_swing = j.ragdoll_swing;
+            g.ragdoll_twist = j.ragdoll_twist;
+            g.ragdoll_mass = j.ragdoll_mass;
             m.joints.push_back(g);
         }
     }
@@ -147,8 +154,18 @@ ResultV MeshStore::upload(u32 key, u32 generation, Span<const byte> blob, Textur
         id.debug_name = "asset.mesh.indices";
         m.indices = device_->create_buffer(id, view.indices);
     }
+    newest_.insert_or_assign(key, mesh.get());
     meshes_.push_back(std::move(mesh));
     return ok();
+}
+
+void MeshStore::refresh_newest(u32 key) {
+    for (usize i = meshes_.size(); i-- > 0;)
+        if (meshes_[i]->key == key) {
+            newest_.insert_or_assign(key, meshes_[i].get());
+            return;
+        }
+    newest_.erase(key);
 }
 
 void MeshStore::retire(u32 key, u32 generation) {
@@ -156,6 +173,7 @@ void MeshStore::retire(u32 key, u32 generation) {
         if (meshes_[i]->key != key || meshes_[i]->generation != generation) continue;
         destroy(*meshes_[i]);
         meshes_.erase(i);
+        refresh_newest(key);
         return;
     }
 }
@@ -166,12 +184,12 @@ void MeshStore::release(u32 key) {
         destroy(*meshes_[i]);
         meshes_.erase(i);
     }
+    newest_.erase(key);
 }
 
 const GpuMesh* MeshStore::get(u32 key) const {
-    for (usize i = meshes_.size(); i-- > 0;)
-        if (meshes_[i]->key == key) return meshes_[i].get();
-    return nullptr;
+    GpuMesh* const* m = newest_.find(key);
+    return m ? *m : nullptr;
 }
 
 namespace {
@@ -222,12 +240,15 @@ void hermite(const f32* v0, const f32* v1, u32 width, f32 a, f32 dt, f32* out) {
 }
 
 // Overwrites the animated components of `local` with clip `clip` sampled at `time` (looping).
-// `touched`, when given, gets bit 0/1/2 (T/R/S) set per animated node component.
-void sample_clip(const GpuMesh& mesh, u32 clip, f32 time, LocalPose& local, u8* touched) {
+// `touched`, when given, gets bit 0/1/2 (T/R/S) set per animated node component. `only`, when a
+// node index, samples that node's channels alone.
+template <typename Local>
+void sample_clip(const GpuMesh& mesh, u32 clip, f32 time, Local& local, u8* touched, u32 only = ~0u) {
     const GpuMeshClip& c = mesh.clips[clip];
     const f32 t = c.duration > 0.0f ? std::fmod(math::max(time, 0.0f), c.duration) : 0.0f;
     for (u32 ci = 0; ci < c.channel_count; ++ci) {
         const asset::MeshChannel& ch = mesh.channels[c.first_channel + ci];
+        if (only != ~0u && ch.node != only) continue;
         const f32* times = mesh.keys.data() + ch.times_offset;
         const f32* values = mesh.keys.data() + ch.values_offset;
         const u32 width = ch.path == asset::AnimPath::Rotation ? 4 : 3;
@@ -263,10 +284,61 @@ void sample_clip(const GpuMesh& mesh, u32 clip, f32 time, LocalPose& local, u8* 
     }
 }
 
-void compose(const LocalPose& local, Span<mat4> out) {
+template <typename Local>
+void compose(const Local& local, Span<mat4> out) {
     for (usize i = 0; i < local.size(); ++i)
         out[i] = local[i].parent < 0 ? node_local(local[i]) : out[static_cast<usize>(local[i].parent)] * node_local(local[i]);
 }
+
+// Normalized weighted blend of `samples` into `acc` (the rest pose when every weight is 0).
+template <typename Local>
+void blend_local(const GpuMesh& mesh, Span<const ClipSample> samples, Local& acc) {
+    const usize n = mesh.nodes.size();
+    f32 total = 0.0f;
+    for (const ClipSample& s : samples) total += math::max(s.weight, 0.0f);
+    if (!(total > 0.0f)) {
+        for (usize i = 0; i < n; ++i) acc[i] = mesh.nodes[i];
+        return;
+    }
+    LocalPose one(n);
+    for (usize i = 0; i < n; ++i) {
+        acc[i] = mesh.nodes[i];
+        acc[i].translation = {};
+        acc[i].scale = {};
+        acc[i].rotation = {0, 0, 0, 0};
+    }
+    for (const ClipSample& s : samples) {
+        const f32 w = math::max(s.weight, 0.0f) / total;
+        if (w <= 0.0f) continue;
+        for (usize i = 0; i < n; ++i) one[i] = mesh.nodes[i];
+        if (s.clip < mesh.clips.size()) sample_clip(mesh, s.clip, s.time, one, nullptr);
+        for (usize i = 0; i < n; ++i) {
+            acc[i].translation += one[i].translation * w;
+            acc[i].scale += one[i].scale * w;
+            quat q = one[i].rotation;
+            if (dot(q, mesh.nodes[i].rotation) < 0.0f) q = {-q.x, -q.y, -q.z, -q.w};  // one hemisphere
+            acc[i].rotation = {acc[i].rotation.x + q.x * w, acc[i].rotation.y + q.y * w, acc[i].rotation.z + q.z * w,
+                               acc[i].rotation.w + q.w * w};
+        }
+    }
+    for (usize i = 0; i < n; ++i) {
+        const quat q = normalize(acc[i].rotation);
+        acc[i].rotation = dot(q, q) > 0.0f ? q : mesh.nodes[i].rotation;
+    }
+}
+
+// A span of nodes with the LocalPose interface the templates above use.
+struct SpanPose {
+    Span<GpuMeshNode> nodes;
+    GpuMeshNode& operator[](usize i) { return nodes[i]; }
+    const GpuMeshNode& operator[](usize i) const { return nodes[i]; }
+    usize size() const { return nodes.size(); }
+};
+struct ConstSpanPose {
+    Span<const GpuMeshNode> nodes;
+    const GpuMeshNode& operator[](usize i) const { return nodes[i]; }
+    usize size() const { return nodes.size(); }
+};
 
 }  // namespace
 
@@ -293,32 +365,43 @@ void pose_nodes_blend(const GpuMesh& mesh, Span<const ClipSample> samples, Span<
         for (usize i = 0; i < n; ++i) out[i] = mesh.rest_pose[i];
         return;
     }
-    LocalPose acc(n), one(n);
-    for (usize i = 0; i < n; ++i) {
-        acc[i] = mesh.nodes[i];
-        acc[i].translation = {};
-        acc[i].scale = {};
-        acc[i].rotation = {0, 0, 0, 0};
-    }
-    for (const ClipSample& s : samples) {
-        const f32 w = math::max(s.weight, 0.0f) / total;
-        if (w <= 0.0f) continue;
-        for (usize i = 0; i < n; ++i) one[i] = mesh.nodes[i];
-        if (s.clip < mesh.clips.size()) sample_clip(mesh, s.clip, s.time, one, nullptr);
-        for (usize i = 0; i < n; ++i) {
-            acc[i].translation += one[i].translation * w;
-            acc[i].scale += one[i].scale * w;
-            quat q = one[i].rotation;
-            if (dot(q, mesh.nodes[i].rotation) < 0.0f) q = {-q.x, -q.y, -q.z, -q.w};  // one hemisphere
-            acc[i].rotation = {acc[i].rotation.x + q.x * w, acc[i].rotation.y + q.y * w, acc[i].rotation.z + q.z * w,
-                               acc[i].rotation.w + q.w * w};
-        }
-    }
-    for (usize i = 0; i < n; ++i) {
-        const quat q = normalize(acc[i].rotation);
-        acc[i].rotation = dot(q, q) > 0.0f ? q : mesh.nodes[i].rotation;
-    }
+    LocalPose acc(n);
+    blend_local(mesh, samples, acc);
     compose(acc, out);
+}
+
+void sample_local(const GpuMesh& mesh, Span<const ClipSample> samples, Span<GpuMeshNode> out) {
+    const usize n = mesh.nodes.size();
+    MCE_ASSERT_MSG(out.size() >= n, "sample_local: output too small");
+    SpanPose pose{out.subspan(0, n)};
+    if (samples.size() == 1 && samples[0].weight > 0.0f) {  // the single-clip path pose_nodes takes
+        for (usize i = 0; i < n; ++i) pose[i] = mesh.nodes[i];
+        if (samples[0].clip < mesh.clips.size()) sample_clip(mesh, samples[0].clip, samples[0].time, pose, nullptr);
+        return;
+    }
+    blend_local(mesh, samples, pose);
+}
+
+GpuMeshNode sample_node(const GpuMesh& mesh, u32 clip, f32 time, u32 node) {
+    MCE_ASSERT_MSG(node < mesh.nodes.size(), "sample_node: node out of range");
+    GpuMeshNode out[1] = {mesh.nodes[node]};
+    if (clip >= mesh.clips.size()) return out[0];
+    // sample_clip indexes by node: offset a one-node view so `node` lands on out[0].
+    struct One {
+        GpuMeshNode* n;
+        u32 node;
+        GpuMeshNode& operator[](usize i) {
+            MCE_ASSERT(i == node);
+            return *n;
+        }
+    } one{out, node};
+    sample_clip(mesh, clip, time, one, nullptr, node);
+    return out[0];
+}
+
+void compose_local(Span<const GpuMeshNode> local, Span<mat4> out) {
+    MCE_ASSERT_MSG(out.size() >= local.size(), "compose_local: output too small");
+    compose(ConstSpanPose{local}, out);
 }
 
 void skin_palette(const GpuMesh& mesh, u32 skin, Span<const mat4> pose, Span<mat4> out) {

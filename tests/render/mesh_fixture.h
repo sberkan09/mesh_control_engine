@@ -3,6 +3,7 @@
 // glTF importer quantizes, plus an optional one-node rotation clip and optional skins.
 
 #include <cmath>
+#include <vector>
 #include <initializer_list>
 
 #include "mce/asset/formats.h"
@@ -18,6 +19,7 @@ struct Box {
     u32 node = 0;
     f32 color[4] = {1, 1, 1, 1};
     u32 flags = 0;  // asset::MaterialFlags
+    bool uvs = false;  // each face spans the texture once (else every UV is 0)
 };
 
 struct Builder {
@@ -34,6 +36,7 @@ struct Builder {
     Array<asset::MeshSkinVertex> skin_vertices;  // sized by build()
     Array<i32> submesh_skins;                    // sized by build(); -1 = rigid
     Array<Array<asset::MeshLod>> lods;           // per submesh (add_lod), finest first
+    Array<asset::MaterialExt> materials;         // empty, or one per submesh (M-VISUAL2 4 lobes)
 
     // Rest-pose model translation of `node` (fixture nodes only translate).
     math::vec3 rest_position(u32 node) const {
@@ -48,8 +51,6 @@ struct Builder {
     // matrix); every vertex goes wholly to joint `joint_of(bind position)`.
     template <class F>
     void skin_submesh(u32 s, std::initializer_list<u32> joint_nodes, F joint_of) {
-        skin_vertices.resize(vertices.size(), asset::MeshSkinVertex{});
-        submesh_skins.resize(submeshes.size(), -1);
         asset::MeshSkin skin{};
         skin.first_joint = static_cast<u32>(joints.size());
         skin.joint_count = static_cast<u32>(joint_nodes.size());
@@ -65,6 +66,16 @@ struct Builder {
             j.bounds_max[0] = -1.0f;
             joints.push_back(j);
         }
+        skins.push_back(skin);
+        skin_more(s, static_cast<u32>(skins.size() - 1), joint_of);
+    }
+
+    // Skins submesh `s` over the joints of an existing skin (several submeshes, one skeleton).
+    template <class F>
+    void skin_more(u32 s, u32 skin_index, F joint_of) {
+        skin_vertices.resize(vertices.size(), asset::MeshSkinVertex{});
+        submesh_skins.resize(submeshes.size(), -1);
+        const asset::MeshSkin& skin = skins[skin_index];
         const asset::MeshSubmesh& sm = submeshes[s];
         for (u32 v = 0; v < sm.vertex_count; ++v) {
             const asset::MeshVertex& q = vertices[sm.base_vertex + v];
@@ -82,13 +93,15 @@ struct Builder {
                 mj.bounds_max[c] = first ? p[c] : math::max(mj.bounds_max[c], p[c]);
             }
         }
-        submesh_skins[s] = static_cast<i32>(skins.size());
-        skins.push_back(skin);
+        submesh_skins[s] = static_cast<i32>(skin_index);
     }
 
-    u32 add_node(i32 parent, math::vec3 t = {}) {
+    u32 add_node(i32 parent, math::vec3 t = {}, const char* name = nullptr) {
         asset::MeshNode n{};
         n.parent = parent;
+        n.name_offset = static_cast<u32>(strings.size());
+        for (const char* p = name; p && *p; ++p) strings.push_back(*p);
+        n.name_size = static_cast<u32>(strings.size()) - n.name_offset;
         n.translation[0] = t.x;
         n.translation[1] = t.y;
         n.translation[2] = t.z;
@@ -138,6 +151,10 @@ struct Builder {
                 }
                 q.normal[0] = snorm(ox);
                 q.normal[1] = snorm(oy);
+                if (b.uvs) {
+                    q.uv[0] = static_cast<u16>(su[c] > 0 ? 65535 : 0);
+                    q.uv[1] = static_cast<u16>(sv[c] > 0 ? 65535 : 0);
+                }
                 vertices.push_back(q);
             }
             // With u x v = n and corners (-,-) (+,-) (+,+) (-,+) the quad winds CCW about n.
@@ -152,7 +169,8 @@ struct Builder {
 
     // A coarser level of submesh `s`: its first `triangles` triangles again (same vertices), with
     // geometric error `error`.
-    void add_lod(u32 s, u32 triangles, f32 error) {
+    // With `own_vertices` the level gets a copy of the submesh's vertices as a window of its own (an authored level).
+    void add_lod(u32 s, u32 triangles, f32 error, bool own_vertices = false) {
         lods.resize(submeshes.size());
         const asset::MeshSubmesh& sm = submeshes[s];
         asset::MeshLod l{};
@@ -160,6 +178,10 @@ struct Builder {
         l.index_count = triangles * 3;
         l.base_vertex = sm.base_vertex;
         l.vertex_count = sm.vertex_count;
+        if (own_vertices) {
+            l.base_vertex = static_cast<u32>(vertices.size());
+            for (u32 i = 0; i < sm.vertex_count; ++i) vertices.push_back(vertices[sm.base_vertex + i]);
+        }
         l.error = error;
         for (u32 i = 0; i < l.index_count; ++i) indices.push_back(indices[sm.first_index + i]);
         lods[s].push_back(l);
@@ -193,6 +215,37 @@ struct Builder {
         clips.push_back(c);
     }
 
+    // One keyed channel of a clip: `values` holds 3 floats per key (4 for a rotation), linear.
+    struct Track {
+        u32 node;
+        asset::AnimPath path;
+        std::vector<f32> times;
+        std::vector<f32> values;
+    };
+    // A clip of `tracks` lasting `duration` seconds.
+    void add_clip(const char* name, f32 duration, std::initializer_list<Track> tracks) {
+        asset::MeshClip c{};
+        c.name_offset = static_cast<u32>(strings.size());
+        for (const char* p = name; *p; ++p) strings.push_back(*p);
+        c.name_size = static_cast<u32>(strings.size()) - c.name_offset;
+        c.duration = duration;
+        c.first_channel = static_cast<u32>(channels.size());
+        for (const Track& t : tracks) {
+            asset::MeshChannel ch{};
+            ch.node = t.node;
+            ch.path = t.path;
+            ch.interp = asset::AnimInterp::Linear;
+            ch.key_count = static_cast<u32>(t.times.size());
+            ch.times_offset = static_cast<u32>(keys.size());
+            for (f32 v : t.times) keys.push_back(v);
+            ch.values_offset = static_cast<u32>(keys.size());
+            for (f32 v : t.values) keys.push_back(v);
+            channels.push_back(ch);
+        }
+        c.channel_count = static_cast<u32>(tracks.size());
+        clips.push_back(c);
+    }
+
     Array<byte> build() const {
         asset::MeshData d;
         d.vertices = vertices.span();
@@ -220,6 +273,13 @@ struct Builder {
             d.joints = joints.span();
             d.skin_vertices = sv.span();
             d.submesh_skins = ss.span();
+            for (const asset::MeshJoint& j : joints)
+                if (j.ragdoll_flags != 0) d.flags |= asset::MeshFlags::Ragdoll;
+        }
+        Array<asset::MaterialExt> ext = materials;
+        if (!ext.empty()) {
+            ext.resize(submeshes.size(), asset::MaterialExt{});
+            d.materials = ext.span();
         }
         bool any = false;
         for (const asset::MeshSubmesh& s : submeshes)

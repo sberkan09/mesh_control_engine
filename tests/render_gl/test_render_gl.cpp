@@ -4,6 +4,9 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <cmath>
+
 #include "mce/core.h"
 #include "mce/platform/platform.h"
 #include "mce/platform/window.h"
@@ -13,6 +16,7 @@
 using namespace mce;
 using namespace mce::render;
 using math::vec2;
+using math::vec3;
 
 namespace {
 
@@ -452,6 +456,34 @@ TEST_CASE("FR-R2D-100: 2D post — copy, vignette, LUT grade and chromatic aberr
     }
     CHECK(red_fringe);
     CHECK(blue_fringe);
+
+    // M-ACCESS: the color-vision correction matches the CPU reference on the decoded color.
+    const auto decode = [](u8 byte_value) {
+        const f32 c = static_cast<f32>(byte_value) / 255.0f;
+        return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+    };
+    const auto encode = [](f32 l) {
+        const f32 c = l <= 0.0031308f ? l * 12.92f : 1.055f * std::pow(l, 1.0f / 2.4f) - 0.055f;
+        return static_cast<int>(std::lround(c * 255.0f));
+    };
+    for (ColorVision cv : {ColorVision::Protanopia, ColorVision::Deuteranopia, ColorVision::Tritanopia}) {
+        Post2D c;
+        c.color_vision = cv;
+        CHECK(c.any());
+        run(c);
+        const Rgba src = f.at_px(100, 64), got = px(100, 64);
+        const vec3 want = correct_color_vision(cv, 1.0f, {decode(src.r), decode(src.g), decode(src.b)});
+        INFO(color_vision_name(cv) << ": " << int(got.r) << "," << int(got.g) << "," << int(got.b) << " want " << encode(want.x)
+                                   << "," << encode(want.y) << "," << encode(want.z));
+        CHECK(std::abs(got.r - encode(want.x)) <= 3);
+        CHECK(std::abs(got.g - encode(want.y)) <= 3);
+        CHECK(std::abs(got.b - encode(want.z)) <= 3);
+        CHECK((got.r != src.r || got.g != src.g || got.b != src.b));  // the orange actually moves
+        c.color_vision_strength = 0.0f;  // strength 0: a copy
+        run(c);
+        CHECK(near(px(100, 64).r, src.r, 1));
+        CHECK(near(px(100, 64).g, src.g, 1));
+    }
     f.device->destroy_texture(out);
     CHECK(f.device->validation_error_count() == 0);
 }
@@ -497,6 +529,68 @@ TEST_CASE("render_gl: coverage text renders through the batch") {
     CHECK(f.at_px(29, 36).g == 0);    // the gap between the glyphs
     CHECK(f.at_px(31, 36).g == 255);  // second glyph at x 30..38
     CHECK(f.at_px(24, 44).g == 0);    // below the line
+    CHECK(f.device->validation_error_count() == 0);
+}
+
+TEST_CASE("render_gl: a distance-field font keeps a hard edge when magnified; coverage blurs (M-UI-DATA 4)") {
+    Fixture f;
+    // One 12×12 glyph 'X' holding an 8×8 box at (2, 2): as coverage, and as a distance field with
+    // a 2-pixel spread (128 on the edge, 64 per pixel). Both are drawn 8× their baked size.
+    auto make = [&](bool sdf) {
+        FontMetrics m;
+        m.pixel_height = 16;
+        m.ascent = 12;
+        m.descent = -4;
+        m.atlas_width = 16;
+        m.atlas_height = 16;
+        m.sdf_spread = sdf ? 2.0f : 0.0f;
+        Array<u8> atlas;
+        atlas.resize(16 * 16);
+        for (u32 y = 0; y < 12; ++y)
+            for (u32 x = 0; x < 12; ++x) {
+                const f32 cx = static_cast<f32>(x) + 0.5f, cy = static_cast<f32>(y) + 0.5f;
+                const f32 d = std::min(std::min(cx - 2.0f, 10.0f - cx), std::min(cy - 2.0f, 10.0f - cy));  // + inside
+                atlas[y * 16 + x] = sdf ? static_cast<u8>(std::clamp(128.0f + d * 64.0f, 0.0f, 255.0f)) : (d > 0 ? 255 : 0);
+            }
+        FontGlyph g{};
+        g.codepoint = 'X';
+        g.x1 = 12;
+        g.y1 = 12;
+        g.yoff = -12;
+        g.xoff2 = 12;
+        g.xadvance = 12;
+        auto font = f.renderer.create_font(m, Span<const FontGlyph>(&g, 1), {}, std::as_bytes(atlas.span()));
+        REQUIRE(font.has_value());
+        return font.value();
+    };
+    const Font coverage = make(false), field = make(true);
+    // The box spans x 26..90 on screen; count the half-lit pixels across its left edge on the middle row.
+    auto ramp = [&](const Font& font) {
+        TextLayout layout;
+        TextLayoutDesc ld;
+        ld.size_px = 128;
+        ld.fallback = 0;
+        layout_text(font.face, "X", ld, layout);
+        REQUIRE(layout.quads.size() == 1);
+        f.render(
+            [&](SpriteBatch& b) {
+                TextPlacement p;
+                p.origin = vec2(10, 10);
+                p.tint = math::Color{0, 1, 0, 1};
+                b.add_text(font, layout, p);
+            },
+            compute_screen_view({kSize, kSize}));
+        CHECK(f.at_px(58, 58).g == 255);
+        CHECK(f.at_px(14, 58).g == 0);
+        u32 partial = 0;
+        for (u32 x = 14; x < 42; ++x) partial += f.at_px(x, 58).g > 16 && f.at_px(x, 58).g < 239;
+        return partial;
+    };
+    const u32 soft = ramp(coverage), sharp = ramp(field);
+    CAPTURE(soft);
+    CAPTURE(sharp);
+    CHECK(soft >= 4);   // bilinear coverage smears the edge over about one baked pixel (8 screen pixels)
+    CHECK(sharp <= 2);  // the field is thresholded over one screen pixel
     CHECK(f.device->validation_error_count() == 0);
 }
 

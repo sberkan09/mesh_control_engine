@@ -63,7 +63,15 @@ struct NavEdges {  // explicit navigation; a null edge falls back to the geometr
 struct Skin {
     render::SpriteSetId set;
     u32 white_region = 0;
-    const render::Font* font = nullptr;
+    const render::Font* font = nullptr;        // body text, and every role without a font of its own
+    const render::Font* title_font = nullptr;  // FontRole::Title; null: `font` (a theme's, M-UI-DATA 3)
+    const render::Font* button_font = nullptr; // FontRole::Button (buttons, toggles, sliders); null: `font`
+
+    const render::Font* font_for(FontRole role) const {
+        if (role == FontRole::Title && title_font) return title_font;
+        if (role == FontRole::Button && button_font) return button_font;
+        return font;
+    }
 };
 
 // The engine's built-in skin: a white texture region and ProggyClean (MIT) at 13 px, printable
@@ -86,6 +94,8 @@ struct UpdateContext {
     rhi::Extent2D viewport;                         // pixels
     SafeInsets safe_insets;                         // the root lays out inside them (M-MOBILE)
     f32 ui_scale = 1.0f;                            // compute_ui_scale(); display scale × user setting (FR-R2D-080)
+    f32 text_scale = 1.0f;                          // text size on top of ui_scale (M-ACCESS access.text_scale)
+    bool high_contrast = false;                     // draw with high_contrast_theme()'s colors (M-ACCESS)
     const input::InputState* actions = nullptr;     // the UI action map's snapshot (null: no input)
     vec2 pointer{-1, -1};                           // pixels; negative = no pointer this frame
     bool pointer_down = false, pointer_pressed = false, pointer_released = false;
@@ -99,7 +109,8 @@ struct UpdateContext {
 // its baseline: 96 on desktops, 160 on Android, points on iOS) times the user's setting, lowered
 // when the screen would be smaller than `min_logical` (short side × long side, at scale 1) so a
 // layout authored for that size still fits, and rounded down to 1/8 so pixel snapping stays even.
-f32 compute_ui_scale(rhi::Extent2D viewport, f32 display_scale, f32 user_scale = 1.0f, vec2 min_logical = {360, 640});
+f32 compute_ui_scale(rhi::Extent2D viewport, f32 display_scale, f32 user_scale = 1.0f, vec2 min_logical = {360, 640},
+                     f32 reference_height = 0.0f);
 
 // Touch as the pointer (M-MOBILE, FR-INP-070): the oldest touch in the snapshot becomes
 // ctx.pointer (scaled to ctx.viewport) with its press/hold/release, so widgets hit-test by finger
@@ -182,6 +193,26 @@ public:
     // Text re-formats with `format` (printf, one double; default "%g"), others take it as value.
     // Numeric and bool leaves only. The world must outlive the binding; a dead entity reads nothing.
     bool bind_property(WidgetId w, const World& world, Entity entity, StringView path, const char* format = nullptr);
+    // Data a host acts on (M-UI-DATA step 2; the document itself does nothing with it): the gameplay
+    // action the widget's events raise, and the property path (+ format) the host binds it to.
+    void set_action(WidgetId w, StringView action);
+    // Which of the skin's fonts the widget's text uses (Auto: by kind; see ui::resolve_font_role).
+    void set_font_role(WidgetId w, FontRole role);
+    // Where a Text widget's lines sit across its rect (default Left; other kinds ignore it).
+    void set_text_align(WidgetId w, TextAlign align);
+    // StyleOwn bits: style fields a theme never replaces. apply_theme works on DocumentData before
+    // the build; the Document keeps the bits so an editor's extract / save round-trips them.
+    void set_own_style(WidgetId w, u8 own);
+    void set_binding(WidgetId w, StringView path, StringView format);
+    // A Minimap widget (mce/ui/minimap.h): its authoring values, and each frame the tracked entity and the
+    // markers to draw, which the host fills (the widget reads no world). Other kinds ignore them.
+    void set_minimap(WidgetId w, const Minimap& m);
+    const Minimap& minimap(WidgetId w) const;
+    void set_minimap_view(WidgetId w, const MinimapView& view, Span<const MinimapMarker> markers);
+    // Whether a host has dealt with the widget's binding (bound it, or given up on a bad path):
+    // ui::bind_document's bookkeeping. set_binding clears it.
+    bool binding_done(WidgetId w) const;
+    void set_binding_done(WidgetId w);
 
     // Per frame, Render_Pre: removal -> layout (dirty only) -> input -> state machines -> bindings.
     void update(const UpdateContext& ctx);
@@ -198,6 +229,10 @@ public:
     WidgetId hovered() const { return hovered_; }
     WidgetId find(StringView path) const;  // "pause/buttons/resume", relative to the root
     WidgetId find_child(WidgetId parent, StringView name) const;
+    // M-VIEWS 3: every Image widget named `name` (at any depth) draws the whole of `set`'s region 0
+    // (a render texture's sprite set) instead of its skin region; an invalid set restores the skin.
+    // Returns how many widgets it set.
+    u32 set_image_texture(StringView name, render::SpriteSetId set);
 
     WidgetKind kind(WidgetId w) const;
     WidgetState state(WidgetId w) const;
@@ -210,6 +245,24 @@ public:
     bool visible(WidgetId w) const;
     WidgetId parent(WidgetId w) const;
     vec2 preferred_size(WidgetId w) const;    // text measured with the skin's font
+    // The rest of a widget's authoring values (M-UI-DATA: extract_document reads them).
+    bool visible_self(WidgetId w) const;      // its own flag; visible() also needs every ancestor's
+    bool interactable(WidgetId w) const;
+    bool blocks_pointer(WidgetId w) const;
+    NavEdges nav(WidgetId w) const;
+    StackLayout stack(WidgetId w) const;
+    GridLayout grid(WidgetId w) const;
+    void range(WidgetId w, f32& lo, f32& hi, f32& step) const;
+    StringView convar(WidgetId w) const;      // the bound convar, or empty
+    StringView action(WidgetId w) const;      // set_action, or empty
+    FontRole font_role(WidgetId w) const;      // set_font_role, or Auto
+    TextAlign text_align(WidgetId w) const;    // set_text_align, or Left
+    u8 own_style(WidgetId w) const;            // set_own_style, or 0
+    StringView binding(WidgetId w) const;     // set_binding's path, or empty
+    StringView binding_format(WidgetId w) const;
+    WidgetId default_focus() const { return default_focus_; }
+    WidgetId first_child(WidgetId w) const;   // children in sibling (document) order
+    WidgetId next_sibling(WidgetId w) const;
     const DocumentStats& stats() const { return stats_; }
 
     // The console widget's scrollback and command history (FR-UI-045). Lines are pushed by the
@@ -246,8 +299,19 @@ private:
         StackLayout stack;
         GridLayout grid;
         FixedString<64> convar;
+        FixedString<32> action;
+        FixedString<64> binding;
+        FixedString<32> binding_format;
+        bool binding_done = false;
+        FontRole font_role = FontRole::Auto;
+        TextAlign text_align = TextAlign::Left;
+        u8 own_style = 0;
+        Minimap minimap;                  // a Minimap's values
+        MinimapView minimap_view;
+        Array<MinimapMarker> minimap_markers;
         u32 console = ~0u;  // index into consoles_
         bool pressed = false;
+        render::SpriteSetId image_set;  // set_image_texture: an Image's own set (invalid = the skin's)
     };
 
     Node* node(WidgetId w);
@@ -272,6 +336,7 @@ private:
     bool effectively_visible(u32 index) const;
     u32 hit_test(vec2 p) const;
     WidgetId navigate(vec2 dir) const;
+    void draw_minimap(render::SpriteBatch& batch, const Node& n, const Style& st, i16 layer, i32 order) const;
     void emit(UiEvent::Kind kind, WidgetId w, f32 value = 0.0f) { events_.push_back(UiEvent{kind, w, value}); }
     void change_value(u32 index, f32 v);
     void sync_bindings();
@@ -290,9 +355,10 @@ private:
     void update_console(u32 index, const UpdateContext& ctx);
     void draw_quad(render::SpriteBatch& batch, const Rect& r, Color c, i16 layer, i32 order) const;
     void draw_region(render::SpriteBatch& batch, const Rect& r, Color c, u32 region, i16 layer, i32 order,
-                     const Slice& slice = {}) const;
-    void draw_text(render::SpriteBatch& batch, StringView s, vec2 at, f32 size, Color c, i16 layer, i32 order,
-                   f32 max_width = 0.0f) const;
+                     const Slice& slice = {}, render::SpriteSetId set = {}) const;
+    void draw_text(render::SpriteBatch& batch, const render::Font* font, StringView s, vec2 at, f32 size, Color c,
+                   const Style& look, i16 layer, i32 order, f32 max_width = 0.0f, TextAlign align = TextAlign::Left) const;
+    const render::Font* node_font(const Node& n) const;
     mutable const Rect* draw_clip_ = nullptr;  // set by submit() while drawing a clipped widget
 
     mem::IAllocator& alloc_;
@@ -311,6 +377,8 @@ private:
     rhi::Extent2D viewport_{};
     SafeInsets safe_{};
     f32 scale_ = 1.0f;
+    f32 text_scale_ = 1.0f;     // UpdateContext::text_scale
+    bool high_contrast_ = false;
     bool layout_dirty_ = true, order_dirty_ = true, modal_ = true;
     vec2 prev_nav_;             // last frame's quantized direction (edges + key repeat)
     f64 nav_repeat_at_ = 0.0;
@@ -328,7 +396,7 @@ public:
     ~Document();
 };
 
-// Builder sugar over Document (C++ is the authoring format at v1.0, ui.md §5.4).
+// Builder sugar over Document (ui.md §5.4; .mcui assets are the data form, mce/ui/document_data.h).
 class Builder {
 public:
     Builder(Document& doc, WidgetId parent) : doc_(&doc), id_(parent) {}

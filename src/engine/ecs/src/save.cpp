@@ -7,6 +7,8 @@
 #include <system_error>
 
 #include "mce/asset/xxhash.h"
+#include "mce/crash.h"
+#include "mce/web.h"
 
 namespace mce::save {
 
@@ -307,20 +309,9 @@ Result<Span<const byte>> read_replay(Span<const byte> payload, ReplayInfo& info)
 void set_root(StringView dir) { root_storage().assign(dir); }
 
 FixedString<512> default_root(StringView game) {
-    FixedString<512> r;
-#if defined(_WIN32)
-    const char* base = std::getenv("LOCALAPPDATA");
-    r.assign(base ? base : ".");
-#else
-    const char* xdg = std::getenv("XDG_DATA_HOME");
-    const char* home = std::getenv("HOME");
-    if (xdg && *xdg) {
-        r.assign(xdg);
-    } else {
-        r.assign(home ? home : ".");
-        r.append("/.local/share");
-    }
-#endif
+    // The crash reports' per-user folder: on Android and iOS that is inside the app's sandbox (a phone
+    // app has no HOME, or a read-only container root).
+    FixedString<512> r = crash::user_data_root();
     r.append("/MCE/");
     r.append(game);
     r.append("/saves");
@@ -341,8 +332,10 @@ FixedString<512> path_of(StringView name) {
 }
 
 bool exists(StringView name) {
+    const FixedString<512> p = path_of(name);
+    if (p.truncated()) return false;  // a cut path would name a different slot
     std::error_code ec;
-    return stdfs::exists(to_path(path_of(name).view()), ec);
+    return stdfs::exists(to_path(p.view()), ec);
 }
 
 Result<void> write(StringView name, Span<const byte> payload) {
@@ -375,6 +368,7 @@ Result<void> write(StringView name, Span<const byte> payload) {
     }
     stdfs::rename(tmp, target, ec);
     if (ec) return Error(Errc::IoError, kStageWrite, p.view(), static_cast<u32>(ec.value()));
+    web::persist();  // a browser keeps it in IndexedDB (no-op elsewhere)
     return ok();
 }
 

@@ -51,6 +51,19 @@ enum class ChunkType : u16 {  // closed set, appended only
     StoreCatalog,    // CHNK_STORE: a project's products and ad placements (M-MONETIZE; mce/monetize/catalog.h)
     RemoteConfig,    // CHNK_RCFG: a project's remote config defaults (M-LIVEOPS; mce/liveops/remote_config.h)
     GameServicesCatalog,  // CHNK_GSVC: achievements, leaderboards, cloud saves (M-LIVEOPS; mce/liveops/game_services.h)
+    SpriteSheet,     // CHNK_SHEET: texture regions + named flipbook clips (M-DATA-REACH 5)
+    AnimGraph,       // CHNK_ANIMG: a 3D animation state graph (M-DATA-REACH 7)
+    UiDocument,      // CHNK_UIDOC: one UI widget tree (M-UI-DATA 1; mce/ui/document_data.h)
+    UiTheme,         // CHNK_UITHEME: a UI theme, palette + fonts + kind looks (M-UI-DATA 3; mce/ui/document_data.h)
+    Terrain,         // CHNK_TERRAIN: a heightmap terrain (M-TERRAIN; mce/render/terrain.h)
+    NavMesh,         // CHNK_NAV: a baked 3D navmesh, the .mcnav bytes (M-GAMEPLAY3D 1; mce/physics3d/navmesh3d.h)
+    Video,           // CHNK_VID: an MPEG-1 video and its audio as 48 kHz PCM (M-CINEMA 5; mce/render/video.h)
+    BehaviorTree,    // CHNK_BT: one behavior tree and its blackboard keys (M-AI 1; mce/kit/ai.h)
+    Skeleton2D,      // CHNK_SKEL2D: a 2D cut-out skeleton, bones + slots (M-ANIM2D 1; mce/kit/skeleton2d.h)
+    Script,          // CHNK_SCRIPT: one Luau script's bytecode (M-SCRIPT 1; mce/script/script.h)
+    RoadNetwork,     // CHNK_ROADS: a road network, lanes, junctions and signals (M-OPENWORLD B1; mce/asset/roads_format.h)
+    ConvarDefaults,  // CHNK_CVARS: a project's convar defaults, "name value" lines (M-WORKFLOW 7; console::set_defaults)
+    ItemCatalog,     // CHNK_ITEMS: a project's item definitions and loot tables (M-INVENTORY 1; mce/asset/items_format.h)
 };
 
 const char* chunk_type_name(ChunkType t);

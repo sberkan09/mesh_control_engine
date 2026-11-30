@@ -12,10 +12,17 @@
 #include "mce/editor/console_model.h"
 #include "mce/editor/editor_session.h"
 #include "mce/editor/gizmo.h"
+#include "mce/editor/animgraph_editor.h"
+#include "mce/editor/bt_editor.h"
+#include "mce/editor/skeleton2d_editor.h"
+#include "mce/editor/terrain_editor.h"
 #include "mce/editor/tilemap_editor.h"
+#include "mce/editor/timeline_editor.h"
+#include "mce/editor/ui_document_editor.h"
 #include "mce/editor/orbit_camera.h"
 #include "mce/editor/perf_monitor.h"
 #include "mce/editor/preview_renderer.h"
+#include "mce/editor/scene_tabs.h"
 #include "mce/editor/stub_world.h"
 #include "mce/memory/allocator.h"
 #include "mce/platform/window.h"
@@ -24,6 +31,7 @@
 namespace mce::editor {
 
 class EditorShell;
+struct QuickOpenItem;
 
 class IEditorPanel {
 public:
@@ -66,6 +74,10 @@ struct ViewSettings {
     f32 orbit_depth = OrbitColliders::kDefaultDepth;  // extrusion of 2D colliders along Z (metres)
     GizmoMode gizmo = GizmoMode::Move;  // W / E / R
     bool tile_paint = false;  // the viewport paints the selected TilemapLayer (Tilemap panel, T)
+    bool terrain_sculpt = false;  // the orbit view sculpts the selected Terrain3D (Terrain panel)
+    bool show_perception = true;  // while playing, the viewport draws each Perceiver's cone and target (Behavior Tree panel)
+    bool show_roads = true;       // while a 3D game plays, the viewport draws its road networks' lanes, connectors by light
+    bool show_gameplay = false;   // while a 3D game plays, the viewport draws colliders, triggers, joints, vehicles and paths (M-DEBUGVIEW)
 };
 
 class EditorShell {
@@ -91,6 +103,7 @@ public:
     void add_panel(mem::UniquePtr<IEditorPanel> panel);
     IEditorPanel* find_panel(StringView name);
     usize panel_count() const { return panels_.size(); }
+    IEditorPanel* panel_at(usize i) { return i < panels_.size() ? panels_[i].get() : nullptr; }
 
     // Asks before discarding unsaved scene changes (Save / Discard / Cancel).
     void request_quit();
@@ -104,13 +117,45 @@ public:
     EditorCamera2D& camera() { return camera_; }
     OrbitCamera& orbit() { return orbit_; }
     OrbitColliders& orbit_colliders() { return orbit_colliders_; }
+    NavMeshPreview& nav_preview() { return nav_preview_; }
     ViewSettings& view() { return view_; }
     TilemapEditor& tilemap() { return tilemap_; }
+    TerrainEditor& terrain() { return terrain_; }
+    // The UI document the UI Document panel edits (open_ui_document: a double click in Assets).
+    UiDocumentEditor& ui_document() { return ui_document_; }
+    void open_ui_document(asset::Guid guid);
+    // The timeline the Timeline panel edits (open_timeline: a double click in Assets), and its
+    // viewport preview. Record mode keys the scene's inspector and gizmo edits into it.
+    TimelineEditor& timeline() { return timeline_; }
+    TimelinePreview& timeline_preview() { return timeline_preview_; }
+    void open_timeline(asset::Guid guid);
+    // The animation graph the Animation panel edits (open_anim_graph: a double click in Assets).
+    AnimGraphEditor& anim_graph() { return anim_graph_; }
+    void open_anim_graph(asset::Guid guid);
+    // The behavior tree the Behavior Tree panel edits (open_bt: a double click in Assets).
+    BtEditor& bt() { return bt_; }
+    void open_bt(asset::Guid guid);
+    // The 2D skeleton the Skeleton panel edits (open_skeleton2d: a double click in Assets). The
+    // viewport draws its bones, in the panel's previewed pose, on the selected entities that play it.
+    Skeleton2DEditor& skeleton2d() { return skeleton2d_; }
+    void open_skeleton2d(asset::Guid guid);
+    // The material the Material panel edits (open_material: a double click in Assets). The panel loads the file
+    // itself (a MaterialForm) and saves it with its own button; the shell only carries the request.
+    asset::Guid material_request() const { return material_request_; }
+    void open_material(asset::Guid guid);
+    // The same for the Particle panel (a double click on a particle preset).
+    asset::Guid particle_request() const { return particle_request_; }
+    void open_particle(asset::Guid guid);
+    // And for the Sequence panel (a double click on a sequence).
+    asset::Guid sequence_request() const { return sequence_request_; }
+    void open_sequence(asset::Guid guid);
     // True once a project is open: the viewport shows the scene instead of the stub world.
     bool scene_mode() const { return session_.project().is_open(); }
     bool open_project(StringView root);
     bool open_scene(StringView path);  // absolute, or relative to the project's assets/ (offers autosave recovery)
-    void request_open_scene(StringView path);  // asks first when the open scene is dirty
+    void request_open_scene(StringView path);  // asks first only when the open scene is dirty and has no file yet
+    // The open scene files (M-SCENETABS): opening one parks the dirty scene in its autosave file instead of asking.
+    SceneTabs& scene_tabs() { return tabs_; }
     bool save_scene();                 // Save As prompt when the scene has no file yet
     void new_scene();                  // asks first when the open scene is dirty
     void cook(bool pack = false);
@@ -139,6 +184,17 @@ public:
     }
     // Focus a panel by name on the next frame (e.g. the cook panel after a failed cook).
     void focus_panel(const char* name) { focus_panel_ = name; }
+    // The Profiler opens this .mcperf (project-relative or absolute) in its Capture tab on its next draw.
+    void open_perf_capture(StringView path) {
+        perf_capture_request_ = path;
+        focus_panel("Profiler");
+    }
+    bool take_perf_capture(FixedString<256>& path) {
+        if (perf_capture_request_.empty()) return false;
+        path = perf_capture_request_;
+        perf_capture_request_ = StringView();
+        return true;
+    }
     void reset_layout() { reset_layout_ = true; }
 
     rhi::RenderDevice& device() { return *device_; }
@@ -158,6 +214,17 @@ private:
     void draw_dockspace();
     void draw_popups();
     void handle_shortcuts();
+    void track_recent_scenes();
+    void track_selection_history();
+    void selection_back();
+    void selection_forward();
+    void rename_selection(StringView pattern, u32 first);
+    void save_selection_set(u32 slot);
+    void recall_selection_set(u32 slot);
+    void save_bookmark(u32 slot);
+    void recall_bookmark(u32 slot);
+    void fill_quick_open();
+    void run_quick_open(const QuickOpenItem& item);
     void update_title();
     // `e` as the play world's input sees it (on_event, while playing).
     platform::Event game_event(const platform::Event& e) const;
@@ -172,8 +239,20 @@ private:
     EditorCamera2D camera_;
     OrbitCamera orbit_;
     OrbitColliders orbit_colliders_;
+    NavMeshPreview nav_preview_;
     ViewSettings view_;
     TilemapEditor tilemap_;
+    TerrainEditor terrain_;
+    UiDocumentEditor ui_document_;
+    TimelineEditor timeline_;
+    TimelinePreview timeline_preview_;
+    AnimGraphEditor anim_graph_;
+    BtEditor bt_;
+    Skeleton2DEditor skeleton2d_;
+    asset::Guid material_request_;
+    SceneTabs tabs_;
+    asset::Guid particle_request_;
+    asset::Guid sequence_request_;
     PerfMonitor perf_;
     FrameSample perf_pending_;
     Array<mem::UniquePtr<IEditorPanel>> panels_;
@@ -185,8 +264,23 @@ private:
     bool show_demo_ = false;
     bool frame_request_ = false;
     const char* focus_panel_ = nullptr;
+    FixedString<256> perf_capture_request_;
     // Pending modal popups (opened on the next frame, inside the ImGui frame).
-    enum class Popup : u8 { None, OpenScene, SaveAs, ConfirmQuit, ConfirmNew, ConfirmOpen, Recover };
+    enum class Popup : u8 {
+        None,
+        OpenScene,
+        SaveAs,
+        ConfirmQuit,
+        ConfirmNew,
+        ConfirmOpen,
+        Recover,
+        QuickOpen,
+        BatchRename,
+        ArrayDuplicate,
+        Randomize,
+        RadialDuplicate,
+        TurnResize
+    };
     Popup popup_ = Popup::None;
     bool popup_opened_ = false;
     char save_as_buf_[256] = {};

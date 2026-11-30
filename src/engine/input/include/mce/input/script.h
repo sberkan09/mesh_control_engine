@@ -18,6 +18,9 @@
 // held. Segments may overlap: later lines win for the same action. "Touch" and "Mouse" are not
 // actions: they put one finger (InputState::touch_points) or the mouse (mouse_pos_px) there.
 //
+// Local players (M-VIEWS): "P2/Move" is the second player's Move ("P1/Move" is plain "Move"; P2..P4 read as
+// player_action_id(1..3, "Move"), the names a slot-N input map publishes).
+//
 // The script implements app::IInputSource, so AppDesc::input_source = &script feeds every tick.
 
 #include "mce/app.h"
@@ -33,6 +36,9 @@ struct ScriptSegment {
     StringId action;
     FixedString<32> name;     // the action's spelling, for logs
     f32 x = 1.f, y = 0.f;     // the action's value while the segment is active
+    // Held while active. add() holds a non-zero value; a script line's "=<number>" holds any value
+    // ("Quality=0" presses Quality with x = 0, as a UI slider set to 0 does), "=false" / "=off" does not.
+    bool held = true;
 };
 
 class InputScript final : public app::IInputSource {
@@ -42,10 +48,15 @@ public:
     // Holds `action` at (x, y) over ticks from..to (inclusive). Returns false for an empty name
     // or an inverted range.
     bool add(StringView action, u64 from, u64 to, f32 x = 1.f, f32 y = 0.f);
+    // A segment as segments() returns it (its `held` kept): copying a script into another.
+    bool add(const ScriptSegment& seg);
     // Parses the text form above (replaces nothing: segments append). Errc::ParseError names the
     // line and what was expected in the error message.
     Result<void> parse(StringView text);
     void clear();
+    // Drops the segments but keeps the last evaluated tick, so a source that re-plans every tick
+    // (the MCP server's bots: clear_segments, add for this tick, evaluate) keeps the edge rules.
+    void clear_segments() { segments_.clear(); }
 
     Span<const ScriptSegment> segments() const { return segments_.span(); }
     bool empty() const { return segments_.empty(); }

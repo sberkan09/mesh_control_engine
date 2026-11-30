@@ -7,6 +7,23 @@
 
 #include "mce/log.h"
 
+#if defined(__EMSCRIPTEN__)
+// A browser has no signals, minidumps or writable dump folder: a wasm trap surfaces as a JavaScript
+// exception in the page's console (ADR-0039), so the handler is not installed there.
+namespace mce::crash {
+bool install(const CrashDesc&) { return false; }
+bool installed() { return false; }
+StringView dump_dir() { return {}; }
+// The browser's virtual file system: saves live under /persistent, which M-WEB step 3 backs with IndexedDB.
+FixedString<512> user_data_root() { return FixedString<512>("/persistent"); }
+FixedString<512> default_dump_dir(StringView) { return {}; }
+void trigger_test_crash() { std::abort(); }
+// No crash report is written in a browser, so there is nothing for a context writer to add to.
+bool add_context(ContextFn, void*) { return false; }
+void remove_context(void*) {}
+}  // namespace mce::crash
+#else
+
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -173,6 +190,23 @@ void put_crumb(const log::ConsoleLine& line, void* user) {
     o.put("\n");
 }
 
+// Writers registered with add_context: fn is stored last, so a half-written slot is never called.
+constexpr usize kMaxContext = 4;
+std::atomic<ContextFn> g_context_fn[kMaxContext];
+std::atomic<void*> g_context_user[kMaxContext];
+
+void put_context(Out& o) {
+    bool any = false;
+    for (usize i = 0; i < kMaxContext; ++i) {
+        const ContextFn fn = g_context_fn[i].load(std::memory_order_acquire);
+        if (!fn) continue;
+        if (!any) o.put("context:\n");
+        any = true;
+        fn(g_context_user[i].load(std::memory_order_relaxed),
+           [](void* sink, const char* text) { static_cast<Out*>(sink)->put(text); }, &o);
+    }
+}
+
 void put_breadcrumbs(Out& o) {
     o.put("breadcrumbs (oldest first):\n");
     if (!log::try_visit_breadcrumbs(&put_crumb, &o)) o.put("  (log ring locked by the crashing thread)\n");
@@ -276,6 +310,7 @@ LONG WINAPI on_exception(EXCEPTION_POINTERS* ep) {
         o.put(" ");
         put_address(o, reinterpret_cast<uintptr_t>(frames[i]));
     }
+    put_context(o);
     put_breadcrumbs(o);
     o.put("crash report: ");
     o.put(report);
@@ -296,6 +331,10 @@ LONG WINAPI on_exception(EXCEPTION_POINTERS* ep) {
 // ============================================================================ POSIX
 
 constexpr int kSignals[] = {SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT};
+constexpr usize kSignalCount = sizeof(kSignals) / sizeof(kSignals[0]);
+// The handlers install() replaced (a crash vendor's, such as Crashlytics' NDK handler, installed
+// before the engine's): after the report is written the crash is handed on to them.
+struct sigaction g_prev[kSignalCount];
 alignas(16) char g_alt_stack[64 * 1024];
 
 const char* signal_name(int sig) {
@@ -519,6 +558,7 @@ void on_signal(int sig, siginfo_t* info, void* uctx) {
     if (pc_first) put_frame(o, index++, pc);
     for (int i = first; i < n; ++i) put_frame(o, index++, reinterpret_cast<uintptr_t>(frames[i]));
     put_modules(o);
+    put_context(o);
     put_breadcrumbs(o);
     o.put("crash report: ");
     o.put(report);
@@ -526,11 +566,19 @@ void on_signal(int sig, siginfo_t* info, void* uctx) {
     o.flush();
     if (o.fd >= 0) ::close(o.fd);
 
-    // Die of the same signal with the default action (core dump, the parent sees the signal).
-    struct sigaction dfl {};
-    dfl.sa_handler = SIG_DFL;
-    sigemptyset(&dfl.sa_mask);
-    sigaction(sig, &dfl, nullptr);
+    // Hand the signal to the handler that was there before install() (a crash vendor's), or die of it
+    // with the default action (core dump, the parent sees the signal). It is raised again: blocked
+    // while this handler runs, it is delivered to that handler as soon as this one returns.
+    struct sigaction next {};
+    next.sa_handler = SIG_DFL;
+    sigemptyset(&next.sa_mask);
+    for (usize i = 0; i < kSignalCount; ++i) {
+        const bool has_handler = (g_prev[i].sa_flags & SA_SIGINFO) != 0 ? g_prev[i].sa_sigaction != nullptr
+                                                                        : (g_prev[i].sa_handler != SIG_DFL &&
+                                                                           g_prev[i].sa_handler != SIG_IGN);
+        if (kSignals[i] == sig && has_handler) next = g_prev[i];
+    }
+    sigaction(sig, &next, nullptr);
     raise(sig);
 }
 
@@ -550,14 +598,17 @@ void on_signal(int sig, siginfo_t* info, void* uctx) {
     sa.sa_sigaction = &on_signal;
     sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
     sigemptyset(&sa.sa_mask);
-    for (int sig : kSignals) sigaction(sig, &sa, nullptr);
+    for (usize i = 0; i < kSignalCount; ++i) {
+        struct sigaction prev {};
+        if (sigaction(kSignals[i], &sa, &prev) == 0 && prev.sa_sigaction != &on_signal) g_prev[i] = prev;
+    }
     return true;
 }
 #endif
 
 }  // namespace
 
-FixedString<512> default_dump_dir(StringView app_name) {
+FixedString<512> user_data_root() {
     FixedString<512> r;
 #if defined(_WIN32)
     const char* base = std::getenv("LOCALAPPDATA");
@@ -589,6 +640,11 @@ FixedString<512> default_dump_dir(StringView app_name) {
         r.append("/.local/share");
     }
 #endif
+    return r;
+}
+
+FixedString<512> default_dump_dir(StringView app_name) {
+    FixedString<512> r = user_data_root();
     r.append("/MCE/");
     r.append(app_name);
     r.append("/crashes");
@@ -639,4 +695,22 @@ void trigger_test_crash() {
     std::abort();
 }
 
+bool add_context(ContextFn fn, void* user) {
+    for (usize i = 0; i < kMaxContext; ++i) {
+        ContextFn expected = nullptr;
+        if (g_context_fn[i].load(std::memory_order_relaxed) != nullptr) continue;
+        g_context_user[i].store(user, std::memory_order_relaxed);
+        if (g_context_fn[i].compare_exchange_strong(expected, fn, std::memory_order_release)) return true;
+    }
+    return false;
+}
+
+void remove_context(void* user) {
+    for (usize i = 0; i < kMaxContext; ++i)
+        if (g_context_fn[i].load(std::memory_order_relaxed) && g_context_user[i].load(std::memory_order_relaxed) == user)
+            g_context_fn[i].store(nullptr, std::memory_order_release);
+}
+
 }  // namespace mce::crash
+
+#endif  // !__EMSCRIPTEN__

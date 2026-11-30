@@ -31,6 +31,22 @@ Loading, `include/mce/scene/scene.h`, namespace `mce::scene`:
   instantiation (`find_component_by_refl`) works in a world that only loaded a scene. An empty
   reflected struct registers as a tag.
 
+- Scene changes: `request_change(world, target)` (inline; a source path, `"guid:<uuid>"` or a
+  `Guid`) records the target in the `SceneChange` world resource (`next`, `current` source path,
+  `current_guid`, `changes`), which `load` creates and keeps current. `apply_change(world, assets,
+  spawned)` is the host's call between ticks: with nothing pending it returns false; otherwise it
+  resolves the target (`find_scene`), unloads every streamed chunk, `World::destroy_all()`, loads the
+  target and `World::rerun_startup()`. `find_scene(assets, want)` resolves GUID text or a source path
+  (a leading `assets/` is ignored) to a Scene GUID.
+
+- Entity names: `instantiate` records each named entity in the `EntityNames` world resource
+  (`mce/scene/entity_names.h`, sorted name hashes to entities; unnamed scenes create nothing). `find_entity(world,
+  name)` returns the first live entity of that name, in scene order, or `Entity::null`. It is a resource, so no
+  column is added and the state hash does not change; `apply_change` clears it before the next scene fills it, a
+  destroyed (unloaded) entity stops matching and its row is dropped the next time a scene fills the table, and
+  entities spawned at run time have no name. Names are fixed at load: nothing renames an entity afterwards. The
+  editor's prefab ghosts also go through `instantiate`, so their names are recorded in the editor world.
+
 The input type `asset::SceneView` and the chunk layout live in `mce_asset` (`mce/asset/formats.h`).
 
 Streaming, `include/mce/scene/streaming.h` (FR-ENT-120, opt-in):
@@ -38,8 +54,16 @@ Streaming, `include/mce/scene/streaming.h` (FR-ENT-120, opt-in):
 - Components: `SceneChunk` (an `AssetRef<Scene>`, a box `half_extents` around the entity's position,
   `load_distance`, `unload_distance`, `pinned`, `disabled`), `StreamingFocus` (`enabled`) and the
   pump-written `SceneChunkStatus` (`state`, a `ChunkState`: `Unloaded`, `Loading`, `Loaded`, `Failed`;
-  `entity_count`). All three are registered in the cook,
+  `entity_count`), and `FloatingOrigin3D` (`threshold`, `snap`, `vertical`, `enabled`; M-OPENWORLD A2). All
+  four are registered in the cook,
   the editor and the MCP server (`engine_components.cpp`).
+- Floating origin: with a `FloatingOrigin3D` in the world, `pump_streaming` first calls
+  `update_floating_origin`, which rebases the world (`ecs::rebase_world`, [ecs.md](ecs.md)) when the first
+  enabled focus is farther than `max(threshold, snap)` from the origin, by its position rounded to whole
+  `snap` cells (x and z; y too with `vertical`). Chunk scenes stay authored in absolute coordinates; a chunk
+  that loads after a rebase is moved by `origin_offset` as it spawns, and distances are measured in the
+  rebased frame, so load and unload decisions do not change. Hosts that do not stream can call
+  `update_floating_origin` themselves.
 - `install_streaming(world, assets, StreamingConfig)` adds the `SceneStreaming` resource;
   `pump_streaming(world, PumpMode)` runs it, once per tick, outside phases (it spawns and destroys).
   `Budgeted` follows the config: `async` requests go through `AssetSystem::request_async` and at most
@@ -52,7 +76,9 @@ Streaming, `include/mce/scene/streaming.h` (FR-ENT-120, opt-in):
   `Unloaded`); `set_assets` repoints the resource at another `AssetSystem`, which must outlive the
   World. `distance_to_box` is the distance rule.
 - Hosts: `mce_player` (async when windowed, sync when headless), `PlaySession` and the MCP headless
-  run (sync) install it, settle after the base scene and pump before every `World::tick`.
+  run (sync) install it, settle after the base scene and pump before every `World::tick`. The same
+  three hosts call `apply_change` after every `World::tick` (the player settles streaming after a
+  change); a failed change ends a headless run with the error and `mce_player` with exit code 1.
 
 ## Rules and invariants
 
@@ -68,6 +94,10 @@ Streaming, `include/mce/scene/streaming.h` (FR-ENT-120, opt-in):
 - Fields omitted in the `.mcscene` keep their C++ defaults.
 - Instantiating the same scene twice spawns a second, independent copy.
 - A missing scene GUID returns an error, never crashes.
+- A scene change keeps resources and systems; every entity goes, including ones spawned at run
+  time, and Startup runs again on the next tick. An unknown target is an error that leaves the world
+  untouched. The cook treats a scene's `AssetRef<Scene>` as a link (`DepRef::link`): type checked,
+  but no ordering edge, so scenes may reference each other in a loop.
 - Streaming: a chunk loads when any enabled focus is within `load_distance` of its box and unloads
   when every focus is beyond `max(unload_distance, load_distance)`; `disabled` wins over `pinned`.
   Unloading destroys only the entities the chunk spawned (those still alive). A destroyed chunk
@@ -98,6 +128,13 @@ ctest `test_scene` (no GPU), `tests/scene/test_scene.cpp`. It cooks a temporary 
 - "streaming: a chunk whose scene is missing fails without touching the world".
 - "streaming: async loads read off-thread and land on a later pump", including a cancel in flight.
 - "streaming: synchronous streaming is deterministic" and "a world without chunks is untouched".
+- "streaming: a floating origin rebases around the focus and chunks land relative to it" (a 16 m threshold and
+  8 m snap: the rebase, a chunk loaded after it, a chunk reloaded behind) and "streaming: floating origin runs
+  are deterministic".
+- "scene change: request_change swaps every entity for the target scene and reruns Startup" (by path
+  and by GUID text, an unknown target, a run-time entity, a kept resource) and "scenes that name each
+  other in a loop cook". `test_mcp_playtest` checks a game's change in an MCP run, with the `.mctest`
+  `scene` check and a target the pack lacks.
 
 `test_asset_system` covers `request_async` / `take_async` / `cancel_async` on dev and pack mounts and
 a corrupt file read on the loader thread.

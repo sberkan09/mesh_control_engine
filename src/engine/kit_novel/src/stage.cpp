@@ -13,11 +13,15 @@
 #include "mce/ecs/transform.h"
 #include "mce/input/actions.h"
 #include "mce/input/ecs.h"
+#include "mce/kit/cinematic.h"
 #include "mce/kit/components.h"
 #include "mce/kit/novel.h"
 #include "mce/kit/sequence.h"
+#include "mce/kit/timeline.h"
+#include "mce/loc/loc.h"
 #include "mce/log.h"
 #include "mce/platform/haptics.h"
+#include "mce/platform/screen_reader.h"
 
 namespace mce::novel {
 
@@ -75,7 +79,10 @@ void build_tables(NovelState& n, const Program& p) {
         const asset::AssetInfo info = a.info(k);
         const StringView path = info.path;
         if (info.type == asset::ChunkType::Font) {
-            if (n.font.is_null()) n.font = info.guid;
+            // The font the story compile wrapped the pages with; the pack may carry others (a title
+            // font, an ASCII console font) that lack its glyphs (Turkish ş, ı in a translation).
+            if (p.text_font && path == StringView(p.text_font)) n.font = info.guid;
+            else if (n.font.is_null()) n.font = info.guid;
         } else if (info.type == asset::ChunkType::Texture) {
             if (p.background_normal_map && path == StringView(p.background_normal_map)) {
                 n.normal_map = info.guid;
@@ -106,6 +113,9 @@ void build_tables(NovelState& n, const Program& p) {
                 const i32 l = index_in(p.luts, p.lut_count, strip_ext(after(path, 13)));
                 if (l >= 0 && l < static_cast<i32>(NovelState::kLuts)) n.lut[l] = info.guid;
             }
+        } else if (info.type == asset::ChunkType::Timeline && starts_with(path, "timelines/")) {
+            const i32 t = index_in(p.timelines, p.timeline_count, strip_ext(after(path, 10)));
+            if (t > 0 && t < static_cast<i32>(NovelState::kTimelines)) n.timelines[t] = info.guid;
         } else if (info.type == asset::ChunkType::Sfx) {
             struct Dir {
                 const char* prefix;
@@ -221,6 +231,13 @@ void play_sfx(Context& c, u16 id, f32 gain_db) {
     c.f.events().push(ev);
 }
 
+// The @cutscene is over (played out, skipped, or the bot's turn): its entity goes, the story goes on.
+static void end_cutscene(Context& c) {
+    if (c.f.world().alive(c.n.cutscene)) c.f.commands().destroy(c.n.cutscene);
+    c.n.cutscene = Entity{};
+    resume(c);
+}
+
 void resume(Context& c) {
     NovelState& n = c.n;
     StoryState& s = c.s;
@@ -334,6 +351,24 @@ void resume(Context& c) {
                 n.hold_ticks = n.autopilot ? 0 : op.a;
                 n.mode = Mode::Wait;
                 return;
+            case OpKind::Cutscene: {
+                ++s.pc;
+                const asset::Guid guid = op.a < NovelState::kTimelines ? n.timelines[op.a] : asset::Guid{};
+                if (guid.is_null()) {
+                    MCE_LOG_ERROR("novel: @cutscene {} has no cooked timelines/<id>.mctimeline; skipped",
+                                  op.a < p.timeline_count ? p.timelines[op.a] : "?");
+                    break;
+                }
+                if (n.autopilot) break;  // the bot never waits
+                // Not a gameplay hold: the novel's own systems watch it end.
+                kit::TimelinePlayer player;
+                player.timeline.guid = guid;
+                kit::Cutscene cut;
+                cut.hold_gameplay = false;
+                n.cutscene = c.f.commands().spawn(player, cut);
+                n.mode = Mode::Cutscene;
+                return;
+            }
             case OpKind::Command:
                 ++s.pc;
                 n.command = op.a;
@@ -396,6 +431,7 @@ void bot_step(Context& c) {
         case Mode::Ending:
         case Mode::Fade:
         case Mode::Wait: resume(c); break;
+        case Mode::Cutscene: end_cutscene(c); break;
         case Mode::Game:
             if (n.hooks.game_bot) n.hooks.game_bot(c);
             else resume(c);
@@ -431,7 +467,10 @@ void apply_pointer(Context& c, Keys& k) {
     const kit::ViewInfo* view_res = c.f.try_resource<kit::ViewInfo>();
     const kit::ViewInfo view = view_res ? *view_res : kit::ViewInfo{};
     math::vec2 px;
-    if (!pointer_pressed(c.f.resource<input::InputState>(), view, px)) return;
+    const input::InputState& in = c.f.resource<input::InputState>();
+    if (!pointer_pressed(in, view, px)) return;
+    n.touch = false;  // the panels' "Tap" wording follows the last read-on (presentation only)
+    for (const input::TouchPoint& t : in.touch_points()) n.touch = n.touch || t.pressed;
     k.skip = k.up = k.down = k.left = k.right = false;
     k.advance = true;
     const bool rows = (n.mode == Mode::Title || n.mode == Mode::Choice) && n.vis_count > 0;
@@ -457,6 +496,7 @@ void player_step(Context& c) {
     StoryState& s = c.s;
     const Program& p = c.p;
     Keys k = read_keys(c.f, n);
+    if (k.advance) n.touch = false;
     apply_pointer(c, k);
     switch (n.mode) {
         case Mode::Title:
@@ -541,6 +581,13 @@ void player_step(Context& c) {
             if (n.hold_ticks > 0) --n.hold_ticks;
             else resume(c);
             break;
+        case Mode::Cutscene: {
+            // Spawned by a command buffer: it shows up at the end of the tick that played it.
+            World& w = c.f.world();
+            const kit::TimelinePlayer* tp = w.alive(n.cutscene) ? w.try_get<kit::TimelinePlayer>(n.cutscene) : nullptr;
+            if (tp && tp->finished) end_cutscene(c);
+            break;
+        }
         default: break;
     }
 }
@@ -609,9 +656,9 @@ void spawn_default_stage(Frame& f, const NovelState& n) {
     cmd.spawn(at(0, 4.6f), part(StageRole::Title), label(1.25f, kit::TextAlign::Center, {0.98f, 0.94f, 0.85f, 1}, 11));
     audio::AudioSource music, ambience;
     music.loop = ambience.loop = true;
-    music.bus = audio::Bus_Music;
+    music.bus = audio::AudioBus::Music;
     music.gain_db = -8.0f;
-    ambience.bus = audio::Bus_SFX;
+    ambience.bus = audio::AudioBus::SFX;
     ambience.gain_db = -12.0f;
     cmd.spawn(at(0, 0), part(StageRole::Music), music);
     cmd.spawn(at(0, 0), part(StageRole::Ambience), ambience);
@@ -728,13 +775,30 @@ RowText row_text(Context& c, u32 row, bool game_rows) {
         return r;
     }
     if (n.mode == Mode::Title) {
-        const bool has_continue = c.s.pc != 0;
-        const char* rows[3] = {"New game", has_continue ? "Continue" : c.p.extras, has_continue ? c.p.extras : ""};
         if (row >= n.vis_count || row >= 3) return {nullptr, nullptr, false};
-        r.a = rows[row];
+        // rows: New game, [Continue,] [extras]
+        const bool has_continue = c.s.pc != 0;
+        const loc::Localization* l10n = c.f.try_resource<loc::Localization>();
+        char* out = c.n.title_rows[row];
+        const u32 cap = sizeof(c.n.title_rows[row]);
+        if (row == 0) kit_text(l10n, "novel.new_game", "New game", out, cap);
+        else if (row == 1 && has_continue) kit_text(l10n, "novel.continue", "Continue", out, cap);
+        else kit_text(l10n, "story.extras", c.p.extras, out, cap);
+        r.a = out;
         return r;
     }
     return {nullptr, nullptr, false};
+}
+
+// The story's title of ending `e` in the player's language (story.ending.<id>).
+void ending_title(const loc::Localization* l10n, const Program& p, u32 e, char* buf, u32 cap) {
+    if (e >= p.ending_count) {
+        buf[0] = 0;
+        return;
+    }
+    FixedString<96> key("story.ending.");
+    key.append(p.endings[e].id);
+    kit_text(l10n, key.view(), p.endings[e].title, buf, cap);
 }
 
 void panel_line(Context& c, Panel panel, u32 line, char* buf, u32 cap) {
@@ -742,25 +806,40 @@ void panel_line(Context& c, Panel panel, u32 line, char* buf, u32 cap) {
     if (c.n.hooks.panel_line && c.n.hooks.panel_line(c, panel, line, buf, cap)) return;
     const NovelState& n = c.n;
     const Program& p = c.p;
+    const loc::Localization* l10n = c.f.try_resource<loc::Localization>();
     switch (panel) {
         case Panel::Checkpoint:
-            if (line == 1) std::snprintf(buf, cap, "%u pages read", n.pages);
-            else if (line == 13) std::snprintf(buf, cap, "%s", n.autosave ? "Saved.  Enter to go on." : "Enter to go on.");
+            if (line == 1) kit_count(l10n, "novel.pages_read", n.pages, "{count} page read", "{count} pages read", buf, cap);
+            else if (line == 13 && n.autosave)
+                kit_text(l10n, "novel.saved_go_on", n.touch ? "Saved.  Tap to go on." : "Saved.  Enter to go on.", buf, cap, {}, n.touch);
+            else if (line == 13)
+                kit_text(l10n, "novel.go_on", n.touch ? "Tap to go on." : "Enter to go on.", buf, cap, {}, n.touch);
             break;
         case Panel::Ending:
-            if (line == 1) std::snprintf(buf, cap, "%s", n.ending < p.ending_count ? p.endings[n.ending].title : "");
-            else if (line == 3) std::snprintf(buf, cap, "Ending %u of %u", static_cast<u32>(n.ending), p.ending_count > 0 ? p.ending_count - 1u : 0u);
-            else if (line == 13) std::snprintf(buf, cap, "Enter");
+            if (line == 1) {
+                ending_title(l10n, p, n.ending, buf, cap);
+            } else if (line == 3) {
+                char at[12], of[12];
+                std::snprintf(at, sizeof(at), "%u", static_cast<u32>(n.ending));
+                std::snprintf(of, sizeof(of), "%u", p.ending_count > 0 ? p.ending_count - 1u : 0u);
+                const loc::Arg args[] = {{"n", StringView(at)}, {"total", StringView(of)}};
+                kit_text(l10n, "novel.ending_of", "Ending {n} of {total}", buf, cap, args);
+            } else if (line == 13) {
+                kit_text(l10n, "novel.enter", n.touch ? "Tap" : "Enter", buf, cap, {}, n.touch);
+            }
             break;
         case Panel::Extras:
             if (line == 0) {
-                std::snprintf(buf, cap, "%s", p.extras);
+                kit_text(l10n, "story.extras", p.extras, buf, cap);
             } else if (line >= 2 && line < 2u + p.ending_count - 1u && line <= 12) {
                 const u32 e = line - 1;
                 const bool seen = (c.s.endings_seen >> e) & 1;
-                std::snprintf(buf, cap, "%s  %s", seen ? "*" : "-", seen ? p.endings[e].title : "an ending not yet reached");
+                char title[64];
+                if (seen) ending_title(l10n, p, e, title, sizeof(title));
+                else kit_text(l10n, "novel.ending_unseen", "an ending not yet reached", title, sizeof(title));
+                std::snprintf(buf, cap, "%s  %s", seen ? "*" : "-", title);
             } else if (line == 13) {
-                std::snprintf(buf, cap, "Enter to go back");
+                kit_text(l10n, "novel.go_back", n.touch ? "Tap to go back" : "Enter to go back", buf, cap, {}, n.touch);
             }
             break;
         case Panel::Backlog: {
@@ -786,6 +865,63 @@ void panel_line(Context& c, Panel panel, u32 line, char* buf, u32 cap) {
             break;
         }
     }
+}
+
+// The screen reader (M-ACCESS): the stage draws its own text, so it says what a reader would find
+// on it: a page once it is all shown (the speaker first), the selected row with its place among
+// the rows, a letter, a panel. Each once (NovelState::spoken); output only.
+void say_part(FixedString<512>& out, StringView part, const char* sep = " ") {
+    if (part.empty()) return;
+    if (!out.empty()) out.append(StringView(sep));
+    out.append(part);
+}
+
+void novel_speak(Context& c, const ScreenLook& look, const u16 page[4], bool complete, const LocaleText* tr) {
+    NovelState& n = c.n;
+    const Program& p = c.p;
+    if (!platform::screen_reader::wanted()) {
+        n.spoken = 0;
+        return;
+    }
+    FixedString<512> say;
+    char buf[128];
+    if (look.rows) {
+        const bool game_rows = n.mode == Mode::Game;
+        u32 count = 0;
+        while (count < 4 && row_text(c, count, game_rows).a) ++count;
+        const RowText r = row_text(c, n.cursor, game_rows);
+        if (r.a) {
+            say_part(say, StringView(r.a));
+            if (r.b) say_part(say, StringView(r.b));
+            if (!r.enabled) say_part(say, "dimmed", ", ");
+            std::snprintf(buf, sizeof(buf), "%u of %u", static_cast<unsigned>(n.cursor) + 1, static_cast<unsigned>(count));
+            say_part(say, StringView(buf), ", ");
+        }
+    } else if (n.mode == Mode::Reading && complete) {
+        if (n.page_speaker < p.character_count) {
+            say_part(say, StringView(localized_speaker(p, tr, n.page_speaker)));
+            say.append(StringView(":"));
+        }
+        for (u32 i = 0; i < 4; ++i)
+            if (page[i]) say_part(say, StringView(text(p, page[i])));
+    } else if (n.mode == Mode::Letter) {
+        for (u32 i = 0; i < n.letter_count && n.letter_first + i < p.letter_line_count; ++i)
+            say_part(say, StringView(text(p, p.letter_lines[n.letter_first + i])));
+    } else if (n.mode == Mode::Checkpoint || n.mode == Mode::Ending || n.mode == Mode::Extras) {
+        const Panel panel = n.mode == Mode::Checkpoint ? Panel::Checkpoint : n.mode == Mode::Ending ? Panel::Ending : Panel::Extras;
+        for (u32 i = 0; i < 14; ++i) {  // the panel's PanelLine rows
+            buf[0] = 0;
+            panel_line(c, panel, i, buf, sizeof(buf));
+            say_part(say, StringView(buf), ". ");
+        }
+    }
+    if (say.empty()) return;
+    u32 h = 2166136261u ^ static_cast<u32>(n.mode);
+    for (const char ch : say.view()) h = (h ^ static_cast<u8>(ch)) * 16777619u;
+    h ^= n.pages * 2654435761u;  // the same words on a new page are said again
+    if (h == n.spoken) return;
+    n.spoken = h;
+    platform::screen_reader::announce(say.view());
 }
 
 void novel_present(Frame& f) {
@@ -944,7 +1080,11 @@ void novel_present(Frame& f) {
                 if (!title && n.hooks.hud) n.hooks.hud(c, buf, sizeof(buf));
                 set_text(tl, StringView(buf));
                 break;
-            case StageRole::Title: set_text(tl, title ? StringView(p.title) : StringView()); break;
+            case StageRole::Title:
+                buf[0] = 0;
+                if (title) kit_text(f.try_resource<loc::Localization>(), "story.title", p.title, buf, sizeof(buf));
+                set_text(tl, StringView(buf));
+                break;
             default: break;
         }
     });
@@ -987,6 +1127,7 @@ void novel_present(Frame& f) {
         post.vignette = true;
     });
 
+    novel_speak(c, look, page, complete, tr);
     if (n.hooks.present) n.hooks.present(c, look);
 }
 

@@ -31,6 +31,23 @@ const char* asset_type_name(asset::ChunkType type) {
         case asset::Tilemap::chunk: return asset::Tilemap::name;
         case asset::ParticlePreset::chunk: return asset::ParticlePreset::name;
         case asset::Sequence::chunk: return asset::Sequence::name;
+        case asset::Timeline::chunk: return asset::Timeline::name;
+        case asset::SpriteSheet::chunk: return asset::SpriteSheet::name;
+        case asset::AnimGraph::chunk: return asset::AnimGraph::name;
+        case asset::UiDocument::chunk: return asset::UiDocument::name;
+        case asset::UiTheme::chunk: return asset::UiTheme::name;
+        case asset::Terrain::chunk: return asset::Terrain::name;
+        case asset::Video::chunk: return asset::Video::name;
+        case asset::BehaviorTree::chunk: return asset::BehaviorTree::name;
+        case asset::Skeleton2D::chunk: return asset::Skeleton2D::name;
+        case asset::Script::chunk: return asset::Script::name;
+        case asset::StringTable::chunk: return asset::StringTable::name;
+        case asset::StoreCatalog::chunk: return asset::StoreCatalog::name;
+        case asset::GameServicesCatalogChunk::chunk: return asset::GameServicesCatalogChunk::name;
+        case asset::RemoteConfigChunk::chunk: return asset::RemoteConfigChunk::name;
+        case asset::RoadNetwork::chunk: return asset::RoadNetwork::name;
+        case asset::ConvarDefaultsChunk::chunk: return asset::ConvarDefaultsChunk::name;
+        case asset::ItemCatalogChunk::chunk: return asset::ItemCatalogChunk::name;
         default: return "";
     }
 }
@@ -114,12 +131,17 @@ const ProjectAsset* EditorProject::find(asset::Guid g) const {
     return nullptr;
 }
 
-const cook::CookReport& EditorProject::cook(bool pack, bool adopt) {
+const cook::CookReport& EditorProject::cook(bool pack, bool adopt, Span<const cook::String> paths, bool skip_errors,
+                                            u32 max_texture_size, cook::TextureCompression textures) {
     if (!is_open()) return report_;
     rescan();
     cook::CookOptions opt;
     opt.pack = pack;
     opt.adopt = adopt;
+    opt.skip_errors = skip_errors;
+    opt.max_texture_size = max_texture_size;
+    opt.textures = textures;
+    for (const cook::String& p : paths) opt.paths.push_back(p);
     report_ = service_.cook(root_.view(), opt);
     if (adopt) rescan();  // the catalog picks up the sidecars the cook just wrote
     cooked_ = true;
@@ -160,7 +182,12 @@ void EditorProject::remount() {
     }
     if (is_file(cook::path_join(cooked.view(), "manifest.mce"))) {
         auto fresh = mem::make_unique<asset::AssetSystem>(mem::heap());
-        if (Result<void> r = fresh->mount(roots.span()); r) {
+        // The project's own cook may carry scripts; its base packs (a mod project's game) are not ours.
+        asset::MountOptions own;
+        own.allow_code = true;
+        Result<void> r = fresh->mount(Span<const StringView>(roots.data(), 1), own);
+        if (r && roots.size() > 1) r = fresh->mount(Span<const StringView>(roots.data() + 1, roots.size() - 1));
+        if (r) {
             mounted_ = std::move(fresh);
         } else {
             FixedString<512> msg;

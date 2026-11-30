@@ -12,6 +12,16 @@
     python3 scripts/ship.py shop --target ios           # M-MONETIZE's shop demo (stock player + .mcstore), phones only
     python3 scripts/ship.py platformer --target android --store [--dry-run]   # ... then the Play internal track,
                                                         # or TestFlight for an .ipa (cmake/mobile/store.py)
+    python3 scripts/ship.py --project projects/Undelivered --target android   # a project on phones too: the
+                                                        # host build's <game>_cook cooks its pack
+    python3 scripts/ship.py platformer --target web     # dist/Ember-Step-<version>-web.zip (M-WEB): index.html,
+                                                        # the .js/.wasm and the pack, ready for itch.io;
+                                                        # `mce serve <zip>` plays it (scripts/web/web_package.py;
+                                                        # needs the Emscripten SDK: source emsdk_env.sh)
+    python3 scripts/ship.py platformer --steam 480      # ... and dist/Ember-Step-steam/: the Steam depot for
+                                                        # this OS (steam_api beside the executable) and the
+                                                        # steamcmd build scripts (tools/mce_cli/mce_steam.py;
+                                                        # --steam-library or STEAMWORKS_SDK; uploads nothing)
 
 Phone builds take the app icon from <game>/ship/icon.png (1024x1024; cmake/mobile/app_icon.py), the name
 under it per language from the app.name key of <game>/assets/loc/<locale>.csv (cmake/mobile/app_names.py)
@@ -54,6 +64,9 @@ MODULE_PREFIX, MODULE_SUFFIX = ("", ".dll") if os.name == "nt" else ("lib", ".so
 ENGINE_SUFFIX = ".dylib" if sys.platform == "darwin" else MODULE_SUFFIX  # SHARED, not MODULE
 MACOS = sys.platform == "darwin"
 sys.path.insert(0, os.path.join(ROOT, "cmake", "mobile"))
+sys.path.insert(0, os.path.join(ROOT, "scripts", "web"))
+sys.path.insert(0, os.path.join(ROOT, "tools", "mce_cli"))
+import mce_steam  # Steam depots and steamcmd build scripts (M-STEAM step 5), shared with `mce ship --steam`
 if MACOS:
     sys.path.insert(0, os.path.join(ROOT, "cmake", "macos"))
     import macos_bundle  # dSYMs, strip + ad-hoc signing, the .app bundle (Mac-owned)
@@ -62,6 +75,7 @@ ARTIFACTS = {
     "diorama": {
         "name": "MCE-Diorama",
         "title": "MCE Diorama (Artifact B)",
+        "display_title": "MCE Diorama",  # what a player sees (the web page)
         "sample": "04_diorama",
         "target": "sample_04_diorama",
         "module": None,
@@ -71,6 +85,7 @@ ARTIFACTS = {
     "platformer": {
         "name": "Ember-Step",
         "title": "Ember Step (Artifact A)",
+        "display_title": "Ember Step",
         "sample": "03_platformer",
         "target": "sample_03_platformer",
         "module": "platformer",
@@ -146,7 +161,12 @@ def project_outputs(project, args):
         sys.exit(f"ship: {project} is not a project directory (expected one <name>.mceproj)")
     with open(os.path.join(proj_dir, files[0]), encoding="utf-8") as f:
         meta = json.load(f)
-    game = meta["games"][0]
+    script_project = not meta.get("games")  # Luau scripts and data (mce new --template script): the stock player, no module
+    if script_project:
+        # The game id mce_add_script_project gives it: MyGame -> my_game.
+        game = re.sub(r"[^A-Za-z0-9]+", "_", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", meta["name"])).lower()
+    else:
+        game = meta["games"][0]
     rel = os.path.relpath(proj_dir, ROOT)
     if rel.startswith(".."):
         sys.exit("ship: --project must be inside the engine checkout (projects/<name>)")
@@ -157,11 +177,16 @@ def project_outputs(project, args):
         "name": re.sub(r"[^A-Za-z0-9_.-]+", "-", title).strip("-") or meta["name"],
         "title": title,
         "source": proj_dir,
-        "targets": [game] + ([game + "_game"] if os.name != "nt" else []),
+        "target": game,
+        # --target android/ios: the project's cook runs on the host (a script project cooks with mce_cook)
+        "host_targets": [] if script_project else [game + "_cook"],
+        "android_lib": os.path.join(out_dir, "lib" + game + ".so"),
+        "ios_app": os.path.join(out_dir, game + ".app"),
+        "targets": [game] + ([game + "_game"] if os.name != "nt" and not script_project else []),
         "exe": os.path.join(out_dir, game + EXE),
         "pack": os.path.join(out_dir, "project", "assets.mce"),
-        "module": game,
-        "module_file": os.path.join(out_dir, MODULE_PREFIX + game + MODULE_SUFFIX),
+        "module": None if script_project else game,
+        "module_file": None if script_project else os.path.join(out_dir, MODULE_PREFIX + game + MODULE_SUFFIX),
         "credits": credits if os.path.isfile(credits) else None,
         "controls": "Esc pauses, ` or F1 opens the developer console.",
         "autoplay": False,
@@ -171,13 +196,31 @@ def project_outputs(project, args):
     }
 
 
+def cap_define(args):
+    """The cmake cache entry that makes the build's pack cook cap PNG/JPG textures (mce_cook --max-texture-size);
+    always passed, empty for no limit, so a cap from an earlier ship does not stick in the build tree."""
+    return "-DMCE_COOK_MAX_TEXTURE_SIZE=" + (str(args.max_texture_size) if args.max_texture_size else "")
+
+
+def textures_define(args):
+    """The cmake cache entry for the pack's texture storage (mce_cook --textures; M-CONTENT 1b): desktop rgba8 or bc,
+    phones always astc, the web rgba8. Always passed, so a value from an earlier ship does not stick in the build tree."""
+    mode = {"android": "astc", "ios": "astc", "web": "rgba8"}.get(args.target) or args.textures or "rgba8"
+    return "-DMCE_COOK_TEXTURES=" + mode
+
+
 def build_mobile(art, args, env=None):
-    """A phone build: the host's mce_cook first (it cooks the packs), then the game on the phone preset."""
+    """A cross build (phones, the web): the host's mce_cook (and a project's <game>_cook) first, they
+    cook the packs; then the game on the cross preset."""
     run(["cmake", "--preset", args.host_preset])
-    run(["cmake", "--build", "--preset", args.host_preset, "--target", "mce_cook"])
-    cook = os.path.join(ROOT, "build", args.host_preset, "tools", "cook", "mce_cook" + EXE)
-    print(f"+ cmake --preset {args.preset} -DMCE_HOST_COOK={cook}", flush=True)
-    subprocess.run(["cmake", "--preset", args.preset, f"-DMCE_HOST_COOK={cook}"], cwd=ROOT, env=env, check=True)
+    run(["cmake", "--build", "--preset", args.host_preset, "--target", "mce_cook", *art.get("host_targets", [])])
+    host_dir = os.path.join(ROOT, "build", args.host_preset)
+    cook = os.path.join(host_dir, "tools", "cook", "mce_cook" + EXE)
+    configure = ["cmake", "--preset", args.preset, f"-DMCE_HOST_COOK={cook}", f"-DMCE_HOST_BUILD_DIR={host_dir}", cap_define(args), textures_define(args),
+                 # The phone presets add no projects: a project brings in just itself (a sample clears it).
+                 f"-DMCE_ONLY_PROJECT={os.path.abspath(args.project) if args.project else ''}"]
+    print("+ " + " ".join(configure), flush=True)
+    subprocess.run(configure, cwd=ROOT, env=env, check=True)
     run(["cmake", "--build", "--preset", args.preset, "--target", art["target"]])
 
 
@@ -207,14 +250,43 @@ def ship_ios(art, args):
     return out
 
 
+def ship_web(art, args):
+    """The browser build (ADR-0039): the web preset, then the shell page and the itch.io zip."""
+    import web_package
+    if not args.no_build:
+        if not os.environ.get("EMSDK"):
+            sys.exit("ship: --target web needs the Emscripten SDK in the environment: source <emsdk>/emsdk_env.sh")
+        build_mobile(art, args)
+    commit = git("rev-parse", "HEAD") or "unknown"
+    dirty = bool(git("status", "--porcelain", "--untracked-files=no"))
+    zip_path, stage = web_package.package(art, args, commit, dirty)
+    if args.smoke:
+        # Headless Chromium on the staged folder (WebGPU on SwiftShader): the page loads, fetches its
+        # pack, runs and draws.
+        cmd = ["node", os.path.join(ROOT, "scripts", "web", "browser_smoke.cjs"), stage, "index",
+               os.path.join(args.out, art["name"] + "-web-smoke.png"), "3000"]
+        if args.smoke_ticks:  # a player-based game: N ticks drawn, the hash checked against a headless run
+            cmd += ["--ticks", str(args.smoke_ticks)]
+        env = dict(os.environ)
+        if "NODE_PATH" not in env and shutil.which("npm"):  # Playwright installed with npm -g
+            env["NODE_PATH"] = subprocess.run(["npm", "root", "-g"], capture_output=True, text=True).stdout.strip()
+        print("+ " + " ".join(cmd), flush=True)
+        if subprocess.run(cmd, cwd=ROOT, env=env).returncode != 0:
+            sys.exit("ship: the web smoke run failed")
+        print("ship: smoke run OK")
+    return zip_path
+
+
 def ship(art, args):
+    if args.target == "web":
+        return ship_web(art, args)
     if args.target == "android":
         return ship_android(art, args)
     if args.target == "ios":
         return ship_ios(art, args)
     build_dir = os.path.join(ROOT, "build", args.preset)
     if not args.no_build:
-        run(["cmake", "--preset", args.preset])
+        run(["cmake", "--preset", args.preset, cap_define(args), textures_define(args)])
         run(["cmake", "--build", "--preset", args.preset, "--target", *art["targets"]])
 
     exe = art["exe"]
@@ -319,6 +391,10 @@ def ship(art, args):
         print(f"ship: {sym_zip} (symbols, keep it; never ship it)")
     if args.smoke:
         smoke(stage, art, args)
+    if args.steam:
+        mce_steam.make_depot(stage, os.path.join(args.out, art["name"] + "-steam"), args.steam, os_tag(),
+                             mce_steam.find_library(os_tag(), args.steam_library), args.version, art["title"],
+                             args.steam_depot, args.steam_branch)
     return zip_path
 
 
@@ -406,12 +482,21 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("artifact", nargs="?", choices=[*ARTIFACTS, "all"])
     ap.add_argument("--project", help="ship a project directory made by scripts/new_project.py instead")
-    ap.add_argument("--target", choices=["desktop", "android", "ios"], default="desktop",
+    ap.add_argument("--target", choices=["desktop", "android", "ios", "web"], default="desktop",
                     help="android: an APK for arm64 phones (M-MOBILE; needs the Android SDK/NDK and JDK 17); "
-                         "ios: an app for the Simulator, or with --preset ios-arm64 a signed .ipa (needs Xcode)")
+                         "ios: an app for the Simulator, or with --preset ios-arm64 a signed .ipa (needs Xcode); "
+                         "web: a page for browsers with WebGPU, zipped for itch.io (M-WEB; needs the Emscripten SDK)")
     ap.add_argument("--preset", default=None,
-                    help="default: the platform's release preset (android: android-arm64-release, ios: ios-sim-arm64)")
-    ap.add_argument("--host-preset", default=default_preset(), help="--target android/ios: the host build whose mce_cook cooks the pack")
+                    help="default: the platform's release preset (android: android-arm64-release, ios: ios-sim-arm64, "
+                         "web: web-release)")
+    ap.add_argument("--host-preset", default=default_preset(), help="--target android/ios/web: the host build whose mce_cook cooks the pack")
+    ap.add_argument("--max-texture-size", type=int, default=0, metavar="N",
+                    help="cap PNG/JPG textures in the pack at N pixels on the longest side (a power of two, 1..16384; a "
+                         "sidecar's smaller max_size wins) so the ship is smaller; default: no limit")
+    ap.add_argument("--textures", choices=["rgba8", "bc"], default=None,
+                    help="desktop: texture storage of the pack: rgba8 (default) or bc (BC7/BC5/BC4/BC1 blocks, about a "
+                         "quarter of the size; needs a GPU with BC textures). android/ios always cook astc and web "
+                         "stays rgba8, so they refuse bc")
     ap.add_argument("--aab", action="store_true", help="--target android: also build the Play Store bundle (.aab)")
     ap.add_argument("--version", default=None, help="default: <engine version>+<short commit> (the engine's CMake project VERSION)")
     ap.add_argument("--build-number", type=int, default=None,
@@ -423,11 +508,36 @@ def main():
     ap.add_argument("--out", default=os.path.join(ROOT, "dist"))
     ap.add_argument("--no-build", action="store_true", help="package the existing build outputs")
     ap.add_argument("--keep-symbols", action="store_true", help="do not strip (Linux)")
-    ap.add_argument("--smoke", action="store_true", help="run the staged executable once after packaging")
+    ap.add_argument("--smoke", action="store_true", help="run the staged executable once after packaging "
+                                                       "(web: in headless Chromium, needs Playwright)")
     ap.add_argument("--smoke-headless", action="store_true", help="with --smoke: headless run (no display needed)")
+    ap.add_argument("--smoke-ticks", type=int, default=0,
+                    help="web, with --smoke: run a project (mce_player) N ticks in the browser and check its state hash "
+                         "against a headless browser run")
+    ap.add_argument("--steam", type=int, metavar="APP_ID", default=0,
+                    help="desktop: also lay out the Steam depot for this OS and the steamcmd build scripts in "
+                         "<out>/<Name>-steam (M-STEAM; nothing is uploaded)")
+    ap.add_argument("--steam-depot", type=int, default=0,
+                    help="with --steam: this OS's depot id (default: app + 1 Windows, + 2 Linux, + 3 macOS)")
+    ap.add_argument("--steam-library", help="with --steam: the steam_api to ship (default: from STEAMWORKS_SDK)")
+    ap.add_argument("--steam-branch", default="", help="with --steam: the branch the build is set live on (default: none)")
     args = ap.parse_args()
+    if args.max_texture_size and not (1 <= args.max_texture_size <= 16384 and args.max_texture_size & (args.max_texture_size - 1) == 0):
+        ap.error("--max-texture-size must be a power of two from 1 to 16384 (for example 1024)")
+    if args.max_texture_size < 0:
+        ap.error("--max-texture-size must be a power of two from 1 to 16384 (for example 1024)")
+    if args.textures == "bc" and args.target != "desktop":
+        ap.error({"android": "--textures bc is for desktop packs: android ships astc textures (phones have no BC)",
+                  "ios": "--textures bc is for desktop packs: ios ships astc textures (phones have no BC)",
+                  "web": "--textures bc is for desktop packs: a web pack serves every browser, phones included, so it "
+                         "stays rgba8"}[args.target])
+    if args.steam and args.target != "desktop":
+        ap.error("--steam ships the desktop build (--target desktop)")
+    if (args.steam_depot or args.steam_library or args.steam_branch) and not args.steam:
+        ap.error("--steam-depot, --steam-library and --steam-branch go with --steam <app id>")
     if args.preset is None:
-        args.preset = {"android": "android-arm64-release", "ios": "ios-sim-arm64"}.get(args.target, default_preset())
+        args.preset = {"android": "android-arm64-release", "ios": "ios-sim-arm64",
+                       "web": "web-release"}.get(args.target, default_preset())
     if (args.store or args.dry_run) and args.target == "desktop":
         ap.error("--store and --dry-run apply to --target android/ios")
     if args.dry_run and not args.store:
@@ -437,8 +547,6 @@ def main():
     if args.build_number is None:
         count = git("rev-list", "--count", "HEAD")
         args.build_number = max(1, int(count)) if count.isdigit() else 1
-    if args.target != "desktop" and args.project:
-        ap.error(f"--target {args.target} ships the samples for now (projects: M-MOBILE step 9)")
     if args.version is None:
         base = "0.0.0"
         with open(os.path.join(ROOT, "CMakeLists.txt")) as f:

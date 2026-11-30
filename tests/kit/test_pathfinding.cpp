@@ -395,6 +395,27 @@ TEST_CASE("pathfinding: static colliders mark the grid") {
     CHECK(g.walkable({8, 8}));  // dynamic
 }
 
+TEST_CASE("pathfinding: static_colliders_hash follows exactly what blocks the grid") {
+    World w;
+    physics::install_physics2d(w);
+    w.register_components<LocalTransform>();
+    physics::RigidBody2D rb;
+    physics::Collider2D wall;
+    wall.shape = physics::ColliderShape::box({0.5f, 2.0f});
+    const u64 empty = kit::static_colliders_hash(w);
+    const Entity a = w.spawn_with(LocalTransform{{5.0f, 3.0f, 0.0f}, math::quat::identity(), {1, 1, 1}}, rb, wall);
+    const u64 one = kit::static_colliders_hash(w);
+    CHECK(one != empty);
+    CHECK(kit::static_colliders_hash(w) == one);  // a pure function of the colliders
+    // A sensor, a dynamic body and a one-way platform do not block, so they do not change it.
+    physics::Collider2D sensor = wall;
+    sensor.is_sensor = true;
+    w.spawn_with(LocalTransform{{1.0f, 1.0f, 0.0f}, math::quat::identity(), {1, 1, 1}}, rb, sensor);
+    CHECK(kit::static_colliders_hash(w) == one);
+    w.try_get_mut<LocalTransform>(a)->position.x = 6.0f;
+    CHECK(kit::static_colliders_hash(w) != one);
+}
+
 TEST_CASE("pathfinding: PathAgent walks a transform around walls and stops at the target") {
     Sim s;
     // From the bottom-left room to the room above: the path goes through the gap at the right.
@@ -452,4 +473,35 @@ TEST_CASE("pathfinding: PathAgent drives a physics body through its velocity") {
     CHECK(p.x == doctest::Approx(10.5f).epsilon(0.01));
     CHECK(p.y == doctest::Approx(0.5f).epsilon(0.02));
     CHECK(math::length(w.resource<physics::World2D>().linear_velocity(e)) == doctest::Approx(0.0f));
+}
+
+TEST_CASE("pathfinding: cell_bounds and cell_of_index agree with index, cell_center and cell_at") {
+    const NavGrid g(5, 3, 2.0f, {10.0f, -4.0f});
+
+    // Row-major: x runs fastest, and the two conversions are inverses over the whole grid.
+    CHECK(g.cell_of_index(0) == GridCell{0, 0});
+    CHECK(g.cell_of_index(4) == GridCell{4, 0});
+    CHECK(g.cell_of_index(5) == GridCell{0, 1});
+    CHECK(g.cell_of_index(14) == GridCell{4, 2});
+    for (u32 i = 0; i < g.cell_count(); ++i) CHECK(g.index(g.cell_of_index(i)) == i);
+
+    // Bounds start at origin + cell * size and span one cell.
+    const math::aabb2 b = g.cell_bounds({1, 2});
+    CHECK(b.min.x == 12.0f);
+    CHECK(b.min.y == 0.0f);
+    CHECK(b.max.x == 14.0f);
+    CHECK(b.max.y == 2.0f);
+
+    // The centre is the middle of the bounds, and a point there maps back to the cell.
+    const math::vec2 c = g.cell_center({1, 2});
+    CHECK(c.x == (b.min.x + b.max.x) * 0.5f);
+    CHECK(c.y == (b.min.y + b.max.y) * 0.5f);
+    CHECK(g.cell_at(c) == GridCell{1, 2});
+
+    // Outside the grid the bounds still follow the lattice, but the cell reads as blocked.
+    const math::aabb2 out = g.cell_bounds({-1, -1});
+    CHECK(out.min.x == 8.0f);
+    CHECK(out.min.y == -6.0f);
+    CHECK_FALSE(g.contains({-1, -1}));
+    CHECK_FALSE(g.walkable({-1, -1}));
 }

@@ -6,6 +6,8 @@
 #include "mce/convar.h"
 #include "mce/log.h"
 #include "mce/render/renderer.h"
+#include "mce/ui/document_data.h"
+#include "mce/ui/minimap.h"
 
 namespace mce::ui {
 namespace {
@@ -149,10 +151,14 @@ Result<BuiltinSkin*> create_builtin_skin(render::Renderer& renderer, BuiltinSkin
 
 // ---- UI scale ----------------------------------------------------------------------------------
 
-f32 compute_ui_scale(rhi::Extent2D viewport, f32 display_scale, f32 user_scale, vec2 min_logical) {
-    f32 s = (display_scale > 0.0f ? display_scale : 1.0f) * (user_scale > 0.0f ? user_scale : 1.0f);
+f32 compute_ui_scale(rhi::Extent2D viewport, f32 display_scale, f32 user_scale, vec2 min_logical, f32 reference_height) {
+    const f32 user = user_scale > 0.0f ? user_scale : 1.0f;
+    f32 s = (display_scale > 0.0f ? display_scale : 1.0f) * user;
     const f32 w = static_cast<f32>(viewport.width), h = static_cast<f32>(viewport.height);
     const f32 short_px = w < h ? w : h, long_px = w < h ? h : w;
+    // A game authored for a reference height grows with the window: the short side over it, on top of the
+    // user's setting. A phone whose display scale already asks for more keeps that (no double scaling).
+    if (reference_height > 0.0f && short_px > 0.0f && short_px / reference_height * user > s) s = short_px / reference_height * user;
     const f32 short_min = min_logical.x < min_logical.y ? min_logical.x : min_logical.y;
     const f32 long_min = min_logical.x < min_logical.y ? min_logical.y : min_logical.x;
     if (short_min > 0.0f && short_px > 0.0f && short_px / short_min < s) s = short_px / short_min;
@@ -214,7 +220,7 @@ WidgetId Document::add(WidgetId parent, WidgetKind kind, StringView name) {
     n.kind = kind;
     n.name.assign(name);
     if (kind == WidgetKind::Stack || kind == WidgetKind::Grid || kind == WidgetKind::Text || kind == WidgetKind::Scroll ||
-        kind == WidgetKind::Tabs)
+        kind == WidgetKind::Tabs || kind == WidgetKind::Minimap)
         for (Style& s : n.styles) s.draw_quad = false;
     if (kind == WidgetKind::Console) {
         ConsoleData* c = mem::make_unique<ConsoleData>(alloc_).release();
@@ -532,9 +538,13 @@ bool Document::bind_property(WidgetId w, const World& world, Entity entity, Stri
         return false;
     }
     const refl::FieldKind k = ref.value().kind;
-    const bool numeric = k == refl::FieldKind::Bool || (k >= refl::FieldKind::I8 && k <= refl::FieldKind::F64);
+    const bool numeric = k == refl::FieldKind::Bool || k == refl::FieldKind::Enum || (k >= refl::FieldKind::I8 && k <= refl::FieldKind::F64);  // an enum reads as its number
     if (!numeric || ref.value().count != 1) {
         MCE_LOG_ERROR("ui: property '{}' is not a numeric or bool leaf", path);
+        return false;
+    }
+    if (format && !valid_number_format(StringView(format))) {
+        MCE_LOG_ERROR("ui: '{}' is not a number format (text and one f, e or g conversion)", format);
         return false;
     }
     PropertyBinding b;
@@ -550,8 +560,10 @@ bool Document::bind_property(WidgetId w, const World& world, Entity entity, Stri
 }
 
 namespace {
-f64 read_number(const void* p, refl::FieldKind k) {
+f64 read_number(const void* p, refl::FieldKind k, u32 size) {
     switch (k) {
+        case refl::FieldKind::Enum:  // the underlying integer (reflected enums are unsigned or small)
+            return size == 1 ? *static_cast<const u8*>(p) : size == 2 ? *static_cast<const u16*>(p) : size == 4 ? *static_cast<const u32*>(p) : 0.0;
         case refl::FieldKind::Bool: return *static_cast<const bool*>(p) ? 1.0 : 0.0;
         case refl::FieldKind::I8: return *static_cast<const i8*>(p);
         case refl::FieldKind::I16: return *static_cast<const i16*>(p);
@@ -583,7 +595,7 @@ void Document::sync_properties() {
         if (b.component == ecs::kInvalidComponent) continue;
         const void* obj = b.world->get_raw(b.entity, b.component);
         if (!obj) continue;
-        const f64 v = read_number(static_cast<const byte*>(obj) + b.ref.offset, b.ref.kind);
+        const f64 v = read_number(static_cast<const byte*>(obj) + b.ref.offset, b.ref.kind, b.ref.size);
         if (b.has_last && v == b.last) continue;
         b.last = v;
         b.has_last = true;
@@ -592,6 +604,8 @@ void Document::sync_properties() {
             char text[96];
             std::snprintf(text, sizeof(text), b.format.empty() ? "%g" : b.format.c_str(), v);
             set_text(b.widget, text);
+        } else if (n->kind == WidgetKind::Panel || n->kind == WidgetKind::Image) {
+            set_visible(b.widget, static_cast<f32>(v) >= n->lo && static_cast<f32>(v) <= n->hi);  // shown while lo <= value <= hi: a wanted star, a mission state
         } else {
             n->value = static_cast<f32>(v) < n->lo ? n->lo : (static_cast<f32>(v) > n->hi ? n->hi : static_cast<f32>(v));
         }
@@ -633,6 +647,126 @@ bool Document::visible(WidgetId w) const {
 WidgetId Document::parent(WidgetId w) const {
     const Node* n = node(w);
     return n && n->parent != kNone ? id_of(n->parent) : WidgetId{};
+}
+
+bool Document::visible_self(WidgetId w) const {
+    const Node* n = node(w);
+    return n && n->visible;
+}
+bool Document::interactable(WidgetId w) const {
+    const Node* n = node(w);
+    return n && n->interactable;
+}
+bool Document::blocks_pointer(WidgetId w) const {
+    const Node* n = node(w);
+    return n && n->blocks_pointer;
+}
+NavEdges Document::nav(WidgetId w) const {
+    const Node* n = node(w);
+    return n ? n->nav : NavEdges{};
+}
+StackLayout Document::stack(WidgetId w) const {
+    const Node* n = node(w);
+    return n ? n->stack : StackLayout{};
+}
+GridLayout Document::grid(WidgetId w) const {
+    const Node* n = node(w);
+    return n ? n->grid : GridLayout{};
+}
+void Document::range(WidgetId w, f32& lo, f32& hi, f32& step) const {
+    const Node* n = node(w);
+    lo = n ? n->lo : 0.0f;
+    hi = n ? n->hi : 1.0f;
+    step = n ? n->step : 0.1f;
+}
+StringView Document::convar(WidgetId w) const {
+    const Node* n = node(w);
+    return n ? n->convar.view() : StringView();
+}
+StringView Document::action(WidgetId w) const {
+    const Node* n = node(w);
+    return n ? n->action.view() : StringView();
+}
+FontRole Document::font_role(WidgetId w) const {
+    const Node* n = node(w);
+    return n ? n->font_role : FontRole::Auto;
+}
+void Document::set_font_role(WidgetId w, FontRole role) {
+    if (Node* n = node(w)) {
+        n->font_role = role;
+        mark_layout();  // another font measures differently
+    }
+}
+TextAlign Document::text_align(WidgetId w) const {
+    const Node* n = node(w);
+    return n ? n->text_align : TextAlign::Left;
+}
+void Document::set_text_align(WidgetId w, TextAlign align) {
+    if (Node* n = node(w)) n->text_align = align;
+}
+u8 Document::own_style(WidgetId w) const {
+    const Node* n = node(w);
+    return n ? n->own_style : u8(0);
+}
+void Document::set_own_style(WidgetId w, u8 own) {
+    if (Node* n = node(w)) n->own_style = own;
+}
+void Document::set_minimap(WidgetId w, const Minimap& m) {
+    if (Node* n = node(w)) n->minimap = m;
+}
+const Minimap& Document::minimap(WidgetId w) const {
+    static const Minimap none;
+    const Node* n = node(w);
+    return n ? n->minimap : none;
+}
+void Document::set_minimap_view(WidgetId w, const MinimapView& view, Span<const MinimapMarker> markers) {
+    Node* n = node(w);
+    if (!n) return;
+    n->minimap_view = view;
+    n->minimap_markers.clear();
+    for (const MinimapMarker& m : markers) n->minimap_markers.push_back(m);
+}
+const render::Font* Document::node_font(const Node& n) const { return skin_.font_for(resolve_font_role(n.kind, n.font_role)); }
+StringView Document::binding(WidgetId w) const {
+    const Node* n = node(w);
+    return n ? n->binding.view() : StringView();
+}
+StringView Document::binding_format(WidgetId w) const {
+    const Node* n = node(w);
+    return n ? n->binding_format.view() : StringView();
+}
+void Document::set_action(WidgetId w, StringView action) {
+    Node* n = node(w);
+    if (!n) return;
+    FixedString<32> a;
+    a.assign(action);
+    if (a.truncated()) {  // a cut action name would fire a different action
+        MCE_LOG_ERROR("ui: action '{}' on '{}' is over 31 bytes and is refused", action, n->name.c_str());
+        return;
+    }
+    n->action = a;
+}
+void Document::set_binding(WidgetId w, StringView path, StringView format) {
+    if (Node* n = node(w)) {
+        n->binding.assign(path);
+        n->binding_format.assign(format);
+        n->binding_done = false;
+    }
+}
+bool Document::binding_done(WidgetId w) const {
+    const Node* n = node(w);
+    return n && n->binding_done;
+}
+void Document::set_binding_done(WidgetId w) {
+    if (Node* n = node(w)) n->binding_done = true;
+}
+WidgetId Document::first_child(WidgetId w) const {
+    const Node* n = node(w);
+    return n && n->first_child != kNone ? id_of(n->first_child) : WidgetId{};
+}
+WidgetId Document::next_sibling(WidgetId w) const {
+    const Node* n = node(w);
+    return n && n->next_sibling != kNone ? id_of(n->next_sibling) : WidgetId{};
 }
 
 WidgetState Document::state(WidgetId w) const {
@@ -700,11 +834,14 @@ u32 grid_columns(const GridLayout& g, f32 width, u32 count) {
 vec2 Document::measure(u32 index, f32 avail_width) const {
     const Node* n = &nodes_[index];
     const Style& st = n->styles[S(WidgetState::Normal)];
+    const render::Font* font = node_font(*n);
+    const f32 text_size = text_px(st, font) * text_scale_;
     auto measure_text = [&](StringView s) -> vec2 {
-        if (!skin_.font || s.empty()) return vec2(0, s.empty() ? 0.0f : text_px(st, skin_.font));
+        if (!font || s.empty()) return vec2(0, s.empty() ? 0.0f : text_size);
         render::TextLayoutDesc d;
-        d.size_px = text_px(st, skin_.font);
-        return render::measure_text(skin_.font->face, s, d);
+        d.size_px = text_size;
+        d.letter_spacing = st.letter_spacing;
+        return render::measure_text(font->face, s, d);
     };
     const StringView label(n->text.data(), n->text.size());
     switch (n->kind) {
@@ -715,7 +852,7 @@ vec2 Document::measure(u32 index, f32 avail_width) const {
         }
         case WidgetKind::Toggle: {
             const vec2 t = measure_text(label);
-            const f32 box = text_px(st, skin_.font) + 4.0f;
+            const f32 box = text_size + 4.0f;
             return vec2(box + 10.0f + t.x + 16.0f, (t.y > box ? t.y : box) + 10.0f);
         }
         case WidgetKind::Slider: return vec2(200.0f, 24.0f);
@@ -757,6 +894,7 @@ vec2 Document::measure(u32 index, f32 avail_width) const {
                         g.cell.y * static_cast<f32>(rows) + g.spacing.y * static_cast<f32>(rows - 1));
         }
         case WidgetKind::Tabs: return n->first_child != kNone ? measure(n->first_child, avail_width) : vec2();
+        case WidgetKind::Minimap: return vec2(160.0f, 160.0f);
         case WidgetKind::Panel:
         case WidgetKind::Image: break;
     }
@@ -1109,13 +1247,16 @@ void Document::update(const UpdateContext& ctx) {
     if (order_dirty_) rebuild_order();
 
     // 2. Layout, only when something changed.
+    const f32 text_scale = ctx.text_scale > 0.0f ? ctx.text_scale : 1.0f;
     if (ctx.viewport.width != viewport_.width || ctx.viewport.height != viewport_.height || ctx.ui_scale != scale_ ||
-        !(ctx.safe_insets == safe_)) {
+        !(ctx.safe_insets == safe_) || text_scale != text_scale_) {
         viewport_ = ctx.viewport;
         safe_ = ctx.safe_insets;
         scale_ = ctx.ui_scale > 0.0f ? ctx.ui_scale : 1.0f;
+        text_scale_ = text_scale;
         mark_layout();
     }
+    high_contrast_ = ctx.high_contrast;
     if (layout_dirty_) layout();
 
     // 3. Focus: a modal document always has one (default, else the first interactable).
@@ -1230,11 +1371,11 @@ void Document::draw_quad(render::SpriteBatch& batch, const Rect& r, Color c, i16
 }
 
 void Document::draw_region(render::SpriteBatch& batch, const Rect& r, Color c, u32 region, i16 layer, i32 order,
-                           const Slice& slice) const {
+                           const Slice& slice, render::SpriteSetId set) const {
     math::aabb2 clip;
     if (draw_clip_) clip = math::aabb2{draw_clip_->min, draw_clip_->max};
     render::RectQuad q;
-    q.set = skin_.set;
+    q.set = set.valid() ? set : skin_.set;
     q.region = region;
     q.tint = linear(c);
     q.sort_layer = layer;
@@ -1276,13 +1417,15 @@ void Document::draw_region(render::SpriteBatch& batch, const Rect& r, Color c, u
         }
 }
 
-void Document::draw_text(render::SpriteBatch& batch, StringView s, vec2 at, f32 size, Color c, i16 layer, i32 order,
-                         f32 max_width) const {
-    if (!skin_.font || s.empty() || c.a <= 0.0f) return;
+void Document::draw_text(render::SpriteBatch& batch, const render::Font* font, StringView s, vec2 at, f32 size, Color c,
+                         const Style& look, i16 layer, i32 order, f32 max_width, TextAlign align) const {
+    if (!font || s.empty() || c.a <= 0.0f) return;
     render::TextLayoutDesc d;
     d.size_px = size;
     d.max_width = max_width;
-    render::layout_text(skin_.font->face, s, d, scratch_);
+    d.align = static_cast<render::TextAlign>(align);
+    d.letter_spacing = look.letter_spacing * scale_;
+    render::layout_text(font->face, s, d, scratch_);
     math::aabb2 clip;
     if (draw_clip_) clip = math::aabb2{draw_clip_->min, draw_clip_->max};
     render::TextPlacement p;
@@ -1291,8 +1434,15 @@ void Document::draw_text(render::SpriteBatch& batch, StringView s, vec2 at, f32 
     p.sort_layer = layer;
     p.sort_order = order;
     p.clip = draw_clip_ ? &clip : nullptr;
-    batch.add_text(*skin_.font, scratch_, p);
-    stats_.quads += static_cast<u32>(scratch_.quads.size());
+    p.outline_px = look.text_outline * scale_;
+    p.outline_color = linear(look.text_outline_color);
+    p.shadow_px = look.text_shadow * scale_;
+    p.shadow_color = linear(look.text_shadow_color);
+    batch.add_text(*font, scratch_, p);
+    u32 copies = 1;
+    if (p.outline_px > 0.0f && p.outline_color.a > 0.0f) copies += 8;
+    if ((p.shadow_px.x != 0.0f || p.shadow_px.y != 0.0f) && p.shadow_color.a > 0.0f) copies += 1;
+    stats_.quads += static_cast<u32>(scratch_.quads.size()) * copies;
 }
 
 void Document::submit(render::SpriteBatch& batch, i16 sort_layer) const {
@@ -1313,23 +1463,39 @@ void Document::submit(render::SpriteBatch& batch, i16 sort_layer) const {
         if (n.clipped && !overlaps(n.rect, n.clip)) continue;  // scrolled out of view
         draw_clip_ = n.clipped ? &n.clip : nullptr;
         const WidgetId id = id_of(i);
-        const Style& st = n.styles[S(state(id))];
+        const WidgetState ws = state(id);
+        Style contrast;
+        if (high_contrast_ && n.kind != WidgetKind::Image) contrast = high_contrast_style(n.kind, ws, n.styles[S(ws)]);
+        const Style& st = high_contrast_ && n.kind != WidgetKind::Image ? contrast : n.styles[S(ws)];
+        const render::Font* font = node_font(n);
         const i32 order = static_cast<i32>(k) * 4;
-        const f32 px = text_px(st, skin_.font) * scale_;
+        const f32 px = text_px(st, font) * text_scale_ * scale_;
         const StringView label(n.text.data(), n.text.size());
         const Rect& r = n.rect;
         const u32 region = st.sprite_region == ~0u ? skin_.white_region : st.sprite_region;
-        if (st.draw_quad && st.tint.a > 0.0f && r.max.x > r.min.x && r.max.y > r.min.y && n.kind != WidgetKind::Slider)
+        if (n.kind == WidgetKind::Image && n.image_set.valid()) {
+            if (st.tint.a > 0.0f && r.max.x > r.min.x && r.max.y > r.min.y) draw_region(batch, r, st.tint, 0, quad_layer, order, {}, n.image_set);
+        } else if (st.draw_quad && st.tint.a > 0.0f && r.max.x > r.min.x && r.max.y > r.min.y && n.kind != WidgetKind::Slider) {
             draw_region(batch, r, st.tint, region, quad_layer, order, st.slice);
-        const f32 line_h = skin_.font ? skin_.font->face.line_height() * (px / skin_.font->face.metrics().pixel_height) : px;
+        }
+        const f32 line_h = font ? font->face.line_height() * (px / font->face.metrics().pixel_height) : px;
         switch (n.kind) {
-            case WidgetKind::Text: draw_text(batch, label, r.min, px, st.text_color, text_layer, order, r.size().x); break;
+            // One pixel of slack: the rect is snapped to whole pixels, so below UI scale 1 a Text sized to
+            // its own measured width (in a horizontal Stack) could lose a fraction and wrap (SBA-61).
+            case WidgetKind::Text: {
+                // Center / Right place the lines across that same box, less the slack pixel.
+                const f32 slack = n.text_align == TextAlign::Center ? 0.5f : n.text_align == TextAlign::Right ? 1.0f : 0.0f;
+                draw_text(batch, font, label, r.min - vec2(slack, 0.0f), px, st.text_color, st, text_layer, order, r.size().x + 1.0f,
+                          n.text_align);
+                break;
+            }
             case WidgetKind::Button: {
-                if (label.empty() || !skin_.font) break;
+                if (label.empty() || !font) break;
                 render::TextLayoutDesc d;
                 d.size_px = px;
-                const vec2 t = render::measure_text(skin_.font->face, label, d);
-                draw_text(batch, label, r.center() - t * 0.5f, px, st.text_color, text_layer, order);
+                d.letter_spacing = st.letter_spacing * scale_;
+                const vec2 t = render::measure_text(font->face, label, d);
+                draw_text(batch, font, label, r.center() - t * 0.5f, px, st.text_color, st, text_layer, order);
                 // A tab's button: the selected one is underlined in the accent color.
                 const u32 tabs = n.parent != kNone ? nodes_[n.parent].parent : kNone;
                 if (tabs != kNone && nodes_[tabs].kind == WidgetKind::Tabs && nodes_[tabs].first_child == n.parent) {
@@ -1350,7 +1516,7 @@ void Document::submit(render::SpriteBatch& batch, i16 sort_layer) const {
                     const f32 in = 3.0f * scale_;
                     draw_quad(batch, Rect{b.min + vec2(in, in), b.max - vec2(in, in)}, st.accent, quad_layer, order + 2);
                 }
-                draw_text(batch, label, vec2(b.max.x + pad, r.center().y - line_h * 0.5f), px, st.text_color, text_layer, order);
+                draw_text(batch, font, label, vec2(b.max.x + pad, r.center().y - line_h * 0.5f), px, st.text_color, st, text_layer, order);
                 break;
             }
             case WidgetKind::Slider: {
@@ -1374,15 +1540,16 @@ void Document::submit(render::SpriteBatch& batch, i16 sort_layer) const {
                 in.append(c.input.view());
                 const bool caret = focused_ == id && std::fmod(time_, 1.0) < 0.5;
                 if (caret) in.append("_");
-                draw_text(batch, in.view(), vec2(r.min.x + pad, y), px, st.text_color, text_layer, order);
+                draw_text(batch, font, in.view(), vec2(r.min.x + pad, y), px, st.text_color, st, text_layer, order);
                 for (u32 l = c.count(); l-- > 0;) {
                     y -= line_h;
                     if (y < r.min.y + pad) break;
                     const ConsoleData::Line& line = c.at(l);
-                    draw_text(batch, line.text.view(), vec2(r.min.x + pad, y), px, line.color, text_layer, order + 1);
+                    draw_text(batch, font, line.text.view(), vec2(r.min.x + pad, y), px, line.color, st, text_layer, order + 1);
                 }
                 break;
             }
+            case WidgetKind::Minimap: draw_minimap(batch, n, st, quad_layer, order); break;
             case WidgetKind::Panel:
             case WidgetKind::Image:
             case WidgetKind::Stack:
@@ -1394,21 +1561,67 @@ void Document::submit(render::SpriteBatch& batch, i16 sort_layer) const {
     draw_clip_ = nullptr;
 }
 
+// The map: the background, then the markers (flat squares, or the skin region named by the marker's icon) and
+// the tracked entity's arrow (a dot in the accent colour and a nose toward its heading) at the centre.
+void Document::draw_minimap(render::SpriteBatch& batch, const Node& n, const Style& st, i16 layer, i32 order) const {
+    const Minimap& m = n.minimap;
+    const Rect& r = n.rect;
+    draw_quad(batch, r, m.background, layer, order);
+    const f32 px = m.marker_px * scale_;
+    const vec2 half(px * 0.5f, px * 0.5f);
+    Array<MinimapShown> shown;
+    minimap_layout(m, n.minimap_view, n.minimap_markers.span(), r, shown);
+    for (const MinimapShown& s : shown) {
+        const MinimapMarker& k = n.minimap_markers[s.marker];
+        // The rect clips the markers it clamps; a marker on the rim keeps its whole square inside.
+        Rect q{s.point - half, s.point + half};
+        if (s.on_rim) {
+            const vec2 c = r.center();
+            const vec2 d = c - s.point;
+            const f32 len = std::sqrt(d.x * d.x + d.y * d.y);
+            if (len > 0.0f) {
+                const vec2 in = d * (half.x / len);
+                q.min = q.min + in;
+                q.max = q.max + in;
+            }
+        }
+        if (k.icon != 0) draw_region(batch, q, k.color, k.icon, layer, order + 1);
+        else draw_quad(batch, q, k.color, layer, order + 1);
+    }
+    if (m.full_map) {
+        const MinimapPoint p = minimap_project_full(n.minimap_view.tracked, m.world_min, m.world_max, r);
+        if (p.inside) draw_quad(batch, Rect{p.point - half, p.point + half}, st.accent, layer, order + 2);
+        return;
+    }
+    const vec2 c = r.center();
+    const f32 h = m.rotate_with_heading ? 0.0f : n.minimap_view.heading;
+    const vec2 nose = c + vec2(-std::sin(h), -std::cos(h)) * px;
+    const vec2 qh = half * 0.6f;
+    draw_quad(batch, Rect{c - half, c + half}, st.accent, layer, order + 2);
+    draw_quad(batch, Rect{nose - qh, nose + qh}, st.accent, layer, order + 2);
+}
+
 // ---- Builder -----------------------------------------------------------------------------------
 
 Builder Builder::child(WidgetKind kind, StringView name) {
     const WidgetId id = doc_->add(id_, kind, name);
-    if (interactive_kind(kind)) apply_default_style(*doc_, id);
+    WidgetData d;
+    builder_defaults(kind, d);  // the same look a .mcui widget starts from
+    for (u32 i = 0; i < S(WidgetState::Count); ++i) doc_->set_style(id, static_cast<WidgetState>(i), d.styles[i]);
     return Builder(*doc_, id);
 }
 
-Builder Builder::panel(StringView name) {
-    Builder b = child(WidgetKind::Panel, name);
-    Style s;
-    s.tint = Color{0.06f, 0.06f, 0.08f, 0.85f};
-    doc_->set_style_all(b.id_, s);
-    return b;
+Builder Builder::panel(StringView name) { return child(WidgetKind::Panel, name); }
+u32 Document::set_image_texture(StringView name, render::SpriteSetId set) {
+    u32 n = 0;
+    for (Node& node : nodes_) {
+        if (!node.alive || node.kind != WidgetKind::Image || node.name.view() != name) continue;
+        node.image_set = set;
+        ++n;
+    }
+    return n;
 }
+
 Builder Builder::image(StringView name, u32 sprite_region) {
     Builder b = child(WidgetKind::Image, name);
     Style s;
@@ -1448,14 +1661,7 @@ Builder Builder::grid(StringView name, const GridLayout& g) {
     doc_->set_grid(b.id_, g);
     return b;
 }
-Builder Builder::console(StringView name) {
-    Builder b = child(WidgetKind::Console, name);
-    Style s;
-    s.tint = Color{0.02f, 0.02f, 0.03f, 0.88f};
-    s.text_color = Color{0.9f, 0.9f, 0.9f, 1};
-    doc_->set_style_all(b.id_, s);
-    return b;
-}
+Builder Builder::console(StringView name) { return child(WidgetKind::Console, name); }
 
 Builder Builder::scroll(StringView name, const StackLayout& s) {
     Builder b = child(WidgetKind::Scroll, name);
@@ -1464,12 +1670,12 @@ Builder Builder::scroll(StringView name, const StackLayout& s) {
 }
 Builder Builder::modal(StringView name) {
     Builder b = child(WidgetKind::Panel, name);
-    Style s;
-    s.tint = Color{0.0f, 0.0f, 0.0f, 0.55f};
-    doc_->set_style_all(b.id_, s);
-    b.fill().to(AnchorTo::Screen);
-    doc_->set_blocks_pointer(b.id_, true);
-    doc_->set_visible(b.id_, false);
+    WidgetData d;
+    modal_defaults(d);
+    doc_->set_style_all(b.id_, d.styles[0]);
+    doc_->set_anchors(b.id_, d.anchors);
+    doc_->set_blocks_pointer(b.id_, d.blocks_pointer);
+    doc_->set_visible(b.id_, d.visible);
     return b;
 }
 Builder Builder::tabs(StringView name) {
@@ -1513,7 +1719,7 @@ Builder& Builder::at(vec2 anchor, vec2 size) {
     a.to = doc_->anchors(id_).to;
     a.min = a.max = anchor;
     a.pivot = vec2(0.5f, 0.5f);
-    a.offset_min = vec2(-size.x * 0.5f, -size.y * 0.5f);
+    a.offset_min = vec2(0.0f - size.x * 0.5f, 0.0f - size.y * 0.5f);  // +0 for a 0 size: data round-trips exactly
     a.offset_max = vec2(size.x * 0.5f, size.y * 0.5f);
     doc_->set_anchors(id_, a);
     return *this;
@@ -1579,24 +1785,9 @@ Builder& Builder::blocks_pointer() {
 }
 
 void apply_default_style(Document& doc, WidgetId w) {
-    Style normal;
-    normal.tint = Color{0.16f, 0.17f, 0.21f, 0.94f};
-    normal.text_color = Color{0.88f, 0.88f, 0.9f, 1};
-    Style hover = normal;
-    hover.tint = Color{0.24f, 0.25f, 0.31f, 0.96f};
-    Style pressed = normal;
-    pressed.tint = Color{0.1f, 0.1f, 0.13f, 0.96f};
-    Style focused = normal;
-    focused.tint = Color{0.34f, 0.25f, 0.12f, 0.96f};
-    focused.text_color = Color{1.0f, 0.88f, 0.55f, 1};
-    Style disabled = normal;
-    disabled.tint = Color{0.12f, 0.12f, 0.14f, 0.6f};
-    disabled.text_color = Color{0.5f, 0.5f, 0.52f, 1};
-    doc.set_style(w, WidgetState::Normal, normal);
-    doc.set_style(w, WidgetState::Hover, hover);
-    doc.set_style(w, WidgetState::Pressed, pressed);
-    doc.set_style(w, WidgetState::Focused, focused);
-    doc.set_style(w, WidgetState::Disabled, disabled);
+    WidgetData d;
+    builder_defaults(WidgetKind::Button, d);
+    for (u32 i = 0; i < S(WidgetState::Count); ++i) doc.set_style(w, static_cast<WidgetState>(i), d.styles[i]);
 }
 
 void apply_touch_pointer(UpdateContext& ctx, const input::InputState& state) {

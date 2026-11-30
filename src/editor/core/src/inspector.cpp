@@ -1,5 +1,6 @@
 #include "mce/editor/inspector.h"
 #include "mce/asset/handle.h"
+#include "mce/ecs/hierarchy.h"
 #include "mce/ecs/transform.h"
 #include "mce/log.h"
 
@@ -87,7 +88,9 @@ void store_enum(u32 size, u8* p, i64 v) {
 const char* asset_type_name(StringId id) {
     static constexpr const char* kNames[] = {asset::Texture::name, asset::Mesh::name, asset::Material::name,
                                              asset::Shader::name,  asset::Sfx::name,  asset::Font::name,
-                                             asset::Atlas::name,   asset::Scene::name, asset::InputMap::name};
+                                             asset::Atlas::name,   asset::Scene::name, asset::InputMap::name,
+                                             asset::Video::name, asset::BehaviorTree::name, asset::Script::name,
+                                             asset::RoadNetwork::name, asset::ItemCatalogChunk::name};
     for (const char* n : kNames)
         if (StringId(n) == id) return n;
     return "";
@@ -95,7 +98,6 @@ const char* asset_type_name(StringId id) {
 
 struct FieldDrawer {
     DrawCtx& ui;
-    const EditorScene& scene;
 
     // Returns true when the value at `p` changed.
     bool element(const refl::FieldRecord& f, const char* label, u8* p) {
@@ -284,10 +286,16 @@ struct FieldDrawer {
 
 }  // namespace
 
+bool draw_fields(DrawCtx& ui, const refl::TypeRecord& type, void* value) {
+    FieldDrawer d{ui};
+    return d.fields(type, static_cast<u8*>(value));
+}
+
 void addable_components(const DocEntity& e, Array<const refl::TypeRecord*>& out) {
     out.clear();
     for (const refl::TypeRecord* t : refl::all())  // sorted by name
-        if (t->is_component() && !e.find(*t)) out.push_back(t);
+        if (t->is_component() && !e.find(*t) && t->type_hash != refl::type_of<WorldTransform>().type_hash)
+            out.push_back(t);  // WorldTransform is derived from the hierarchy every tick, never authored
 }
 
 bool draw_inspector(DrawCtx& ui, EditorScene& scene, EntityId id) {
@@ -337,7 +345,7 @@ bool draw_inspector(DrawCtx& ui, EditorScene& scene, EntityId id) {
             if (instance && &type != &refl::type_of<LocalTransform>())
                 action = ui.override_actions(overrides != 0 || !scene.prefab_base(id, type),
                                              (overrides & ~entity_ref_fields_mask(type)) != 0);
-            FieldDrawer d{ui, scene};
+            FieldDrawer d{ui};
             edited = d.fields(type, reinterpret_cast<u8*>(copy.data()), instance ? &overrides : nullptr);
             ui.end_component();
         }

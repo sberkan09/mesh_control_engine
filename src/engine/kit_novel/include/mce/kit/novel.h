@@ -35,6 +35,7 @@ class AssetSystem;
 }
 namespace mce::loc {
 class Localization;
+struct Arg;
 }
 namespace mce::input {
 struct InputState;
@@ -76,6 +77,7 @@ enum class OpKind : u16 {
     Wait,        // a ticks
     Command,     // a game command id, b..f arguments (NovelHooks::command)
     Tag,         // a text id: a tag of the next page (#tag in the script; Dialogue::tags)
+    Cutscene,    // a timeline id (Program::timelines): plays it as a kit::Cutscene, then goes on
 };
 
 struct Op {
@@ -204,6 +206,7 @@ struct Program {
     u16 sfx_page = 0, sfx_move = 0, sfx_confirm = 0, sfx_letter = 0;
     u16 title_location = 0, title_time = 0, title_lut = 0, title_music = 0, title_ambience = 0;
     const char* background_normal_map = nullptr;  // an asset path, or null
+    const char* text_font = nullptr;  // story.json's text.font as a pack path: the box's font (null: the pack's first)
     // Ink: the box's speech and narration lines, the choice rows' text (normal, selected,
     // disabled), and the row sprites' tint (multiplied by 0.78 / 1 / 0.45 the same way).
     math::Color ink_speech{0.16f, 0.12f, 0.1f, 1}, ink_narration{0.36f, 0.29f, 0.23f, 1};
@@ -212,6 +215,8 @@ struct Program {
     const LocaleText* locales = nullptr;  // the translations (none without "localize")
     u16 locale_count = 0;
     const char* base_locale = "en";       // the language the script is written in
+    const char* const* timelines = nullptr;  // [0] = "none"; timelines/<id>.mctimeline (@cutscene)
+    u16 timeline_count = 0;
 };
 
 // The label's op, or kNone.
@@ -231,6 +236,17 @@ const LocaleText* story_locale(const Program& p, World& world);  // the world's 
 void localized_page(const Program& p, const LocaleText* lt, const u16 base[4], u16 out[4]);
 void localized_option(const Program& p, const LocaleText* lt, const Option& o, u16& text, u16& text2);
 const char* localized_speaker(const Program& p, const LocaleText* lt, u8 character);
+// The kit's own words (the novel.* keys) and the story's titles (story.title, story.extras,
+// story.ending.<id>: the story compile writes them into the base table) in the player's language
+// (SBA-59). The pattern is the text of `key` on the language chain (with `touch`, "<key>.touch"
+// first: "Tap" where the keys say "Enter"), else `fallback`; formatted with `args` (loc::format)
+// into out[cap], NUL-terminated. A table that lacks a key shows the English words, never the key.
+void kit_text(const loc::Localization* l10n, StringView key, StringView fallback, char* out, u32 cap,
+              Span<const loc::Arg> args = {}, bool touch = false);
+// A count: the key's plural form for `count` (Localization::plural) when a table on the chain has
+// the key, else `one` / `other` with {count}.
+void kit_count(const loc::Localization* l10n, StringView key, i64 count, StringView one, StringView other, char* out,
+               u32 cap);
 // The typewriter runs on the base page (the sim's clock): `revealed` of its `base_points` mapped
 // onto a shown page of `shown_points`, so both finish together.
 u32 scale_reveal(u32 revealed, u32 base_points, u32 shown_points);
@@ -257,6 +273,7 @@ enum class Mode : u8 {
     Ending,      // the ending card
     Fade,        // a timed black
     Wait,        // a timed hold
+    Cutscene,    // a @cutscene timeline plays (kit::Cutscene: letterbox, subtitles, hold to skip)
     Done,        // nothing to run (no StoryState in the scene)
 };
 
@@ -351,8 +368,10 @@ struct NovelState {
     asset::Guid music[kSounds];
     asset::Guid ambience[kSounds];
     asset::Guid sfx[kSounds];
+    static constexpr u32 kTimelines = 32;
+    asset::Guid timelines[kTimelines];
     asset::Guid normal_map;
-    asset::Guid font;  // the first font in the pack (the default stage's)
+    asset::Guid font;  // Program::text_font, else the first font in the pack (the default stage's)
 
     // the page on the box
     u8 page_speaker = 255;
@@ -373,6 +392,9 @@ struct NovelState {
     // a game command's screen
     u16 command = 0;
 
+    // the @cutscene playing (an entity with a TimelinePlayer and a kit::Cutscene)
+    Entity cutscene;
+
     // timers and transitions
     u32 hold_ticks = 0;
     f32 fade = 0.0f;  // black overlay alpha
@@ -390,6 +412,15 @@ struct NovelState {
     u8 ending = 0;  // the ending reached (0 = none yet)
     u32 endings_this_session = 0;
     bool finished = false;  // an @end ran
+
+    // presentation (SBA-59): the last read-on was a finger (the panels say "Tap"), and the title
+    // menu's rows in the player's language
+    bool touch = false;
+    char title_rows[3][64] = {};
+
+    // the screen reader (M-ACCESS): a hash of what the stage last spoke (a finished page, the
+    // selected row, a letter, a panel), so each is said once
+    u32 spoken = 0;
 };
 
 // Registers the kit's components and systems and the NovelState resource (an existing one keeps

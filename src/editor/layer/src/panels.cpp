@@ -5,12 +5,18 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
+#include "imgui_platform.h"
 #include "imgui_renderer.h"
 #include "mce/editor/editor_shell.h"
 #include "mce/editor/asset_browser.h"
+#include "mce/editor/console_model.h"
 #include "mce/editor/gizmo.h"
+#include "mce/kit/debug_lines.h"
+#include "mce/kit/perception.h"
+#include "mce/kit/roads.h"
 #include "mce/kit/sprite_extract.h"
 #include "mce/log.h"
 #include "scene_panels.h"
@@ -90,16 +96,23 @@ public:
         EditorScene& scene = shell.scene();
         lines_.clear();
         const ViewSettings& view = shell.view();
-        if (PlaySession& play = shell.session().play(); play.active()) {
-            // Play-in-editor: the play world, through the game's camera (or the editor's: the orbit
-            // camera for a 3D game).
+        PlaySession& play = shell.session().play();
+        if (!play.active()) shell.preview().release_views();
+        if (play.active()) {
+            // Play-in-editor: the play world through the game's views (M-VIEWS), else its camera (or
+            // the editor's: the orbit camera for a 3D game).
+            if (view.play_camera && shell.preview().record_views(cmd, *play.world(), v.target, v.size, math::Color{0.08f, 0.09f, 0.12f, 1.0f}))
+                return;
             if (world_is_3d(*play.world())) {
                 render::Camera3D cam3;
                 if (!view.play_camera || !shell.preview().game_camera_3d(*play.world(), cam3)) {
                     shell.orbit().unresolved();
                     cam3 = shell.orbit().camera();
                 }
-                shell.preview().record_3d(cmd, *play.world(), v.target, v.size, cam3, {}, kClear3D);
+                if (view.show_roads) road_lines_3d(*play.world(), cam3, v.size);
+                if (view.show_perception) perception_lines_3d(*play.world(), cam3, v.size);
+                if (view.show_gameplay) gameplay_lines_3d(*play.world(), cam3, v.size);
+                shell.preview().record_3d(cmd, *play.world(), v.target, v.size, cam3, lines_.span(), kClear3D);
                 return;
             }
             EditorCamera2D cam = shell.camera();
@@ -112,6 +125,11 @@ public:
                 cam.pixels_per_meter = ppm;
             }
             if (view.show_grid && !view.play_camera) grid_lines(cam, v.size, view.grid_step, view.grid_major, lines_);
+            if (view.show_perception) {
+                perception_.clear();
+                kit::perception_debug_lines(*play.world(), perception_);
+                for (const kit::PerceptionLine& l : perception_) lines_.push_back({{l.a.x, l.a.y}, {l.b.x, l.b.y}, l.color, 1.5f});
+            }
             shell.preview().record(cmd, *play.world(), v.target, v.size, cam, lines_.span(), clear);
             return;
         }
@@ -125,6 +143,8 @@ public:
             quad_lines(q, math::Color{1.0f, 1.0f, 1.0f, 0.35f}, 1.0f, lines_);
         for (EntityId id : scene.selection().items())
             if (entity_quad(scene, id, q)) quad_lines(q, math::Color{1.0f, 0.62f, 0.1f, 1.0f}, 2.0f, lines_);
+        // The open 2D skeleton's bones on the selected entities that play it (Skeleton panel).
+        for (EntityId id : scene.selection().items()) skeleton2d_entity_lines(shell.skeleton2d(), scene, id, lines_);
         math::vec2 pivot;
         if (painting_tiles(shell)) {
             tile_lines(shell);
@@ -166,7 +186,7 @@ private:
         const bool orbit_play = shell.playing() && !shell.view().play_camera && shell.session().play().world() &&
                                 world_is_3d(*shell.session().play().world());
         if ((shell.view().orbit_view && !shell.playing()) || orbit_play) {
-            interact_orbit(shell, hovered, scale);
+            interact_orbit(shell, hovered, scale, mouse);
             return;
         }
         if (hovered && io.MouseWheel != 0.0f) cam.zoom_at(mouse, size_, std::pow(1.15f, io.MouseWheel));
@@ -259,7 +279,7 @@ private:
     // dollies, F frames the colliders (a kit3d scene: through its camera). Inspection only:
     // picking and gizmos stay in the 2D view. Also drives a 3D game's play view when the play
     // camera is off.
-    void interact_orbit(EditorShell& shell, bool hovered, ImVec2 scale) {
+    void interact_orbit(EditorShell& shell, bool hovered, ImVec2 scale, math::vec2 mouse) {
         OrbitCamera& orbit = shell.orbit();
         const ImGuiIO& io = ImGui::GetIO();
         marquee_ = false;
@@ -281,7 +301,8 @@ private:
             }
         }
         if (hovered && io.MouseWheel != 0.0f) orbit.dolly(io.MouseWheel);
-        if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) orbiting_ = true;
+        const bool sculpt = !shell.playing() && sculpt_terrain(shell, hovered, mouse);
+        if (!sculpt && hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) orbiting_ = true;
         if (orbiting_) {
             if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) orbit.orbit({io.MouseDelta.x * scale.x, io.MouseDelta.y * scale.y});
             else orbiting_ = false;
@@ -301,6 +322,48 @@ private:
                            cut > 1e-3f ? "  cut by collision" : "", shell.orbit_colliders().body_count());
     }
 
+    // The perceivers' cones and targets (Behavior Tree panel), projected into the overlay's pixels.
+    void perception_lines_3d(World& world, const render::Camera3D& cam, rhi::Extent2D size) {
+        perception_.clear();
+        kit::perception_debug_lines(world, perception_);
+        if (perception_.empty()) return;
+        const render::View3D view3d = render::compute_view_3d(cam, size);
+        const math::vec2 half{0.5f * static_cast<f32>(size.width), 0.5f * static_cast<f32>(size.height)};
+        for (const kit::PerceptionLine& l : perception_) {
+            math::vec2 a, b;
+            if (!project_segment(view3d, Segment3D{l.a, l.b, l.color}, a, b)) continue;
+            lines_.push_back({{a.x - half.x, half.y - a.y}, {b.x - half.x, half.y - b.y}, l.color, 1.5f});
+        }
+    }
+
+    // Colliders, triggers, joints, characters, vehicles and paths (kit::gameplay_debug_lines, M-DEBUGVIEW).
+    void gameplay_lines_3d(World& world, const render::Camera3D& cam, rhi::Extent2D size) {
+        gameplay_.clear();
+        kit::gameplay_debug_lines(world, kit::kDebugAll, gameplay_);
+        if (gameplay_.empty()) return;
+        const render::View3D view3d = render::compute_view_3d(cam, size);
+        const math::vec2 half{0.5f * static_cast<f32>(size.width), 0.5f * static_cast<f32>(size.height)};
+        for (const kit::GameplayLine& l : gameplay_) {
+            math::vec2 a, b;
+            if (!project_segment(view3d, Segment3D{l.a, l.b, l.color}, a, b)) continue;
+            lines_.push_back({{a.x - half.x, half.y - a.y}, {b.x - half.x, half.y - b.y}, l.color, 1.0f});
+        }
+    }
+
+    // The road networks' lanes (connectors coloured by their light), projected into the overlay's pixels.
+    void road_lines_3d(World& world, const render::Camera3D& cam, rhi::Extent2D size) {
+        roads_.clear();
+        kit::road_debug_lines(world, roads_);
+        if (roads_.empty()) return;
+        const render::View3D view3d = render::compute_view_3d(cam, size);
+        const math::vec2 half{0.5f * static_cast<f32>(size.width), 0.5f * static_cast<f32>(size.height)};
+        for (const kit::RoadLine& l : roads_) {
+            math::vec2 a, b;
+            if (!project_segment(view3d, Segment3D{l.a, l.b, l.color}, a, b)) continue;
+            lines_.push_back({{a.x - half.x, half.y - a.y}, {b.x - half.x, half.y - b.y}, l.color, 1.0f});
+        }
+    }
+
     void record_orbit(EditorShell& shell, rhi::CommandBuffer& cmd, const ViewportInfo& v) {
         const ViewSettings& view = shell.view();
         OrbitCamera& orbit = shell.orbit();
@@ -312,6 +375,13 @@ private:
         segments_.clear();
         const bool scene_3d = world_is_3d(shell.scene().world());
         orbit_wireframe(shell.scene(), view.orbit_depth, segments_, !scene_3d);
+        shell.nav_preview().sync(shell.scene(), shell.session().project().mounted());
+        shell.nav_preview().segments(segments_);
+        if (brush_hover_ && sculpting(shell)) {
+            shell.terrain().brush_outline(shell.scene(), brush_local_, shell.terrain().brush.radius, rim_);
+            const math::Color c = shell.terrain().in_stroke() ? math::Color{1.0f, 0.75f, 0.3f, 1.0f} : math::Color{1.0f, 1.0f, 1.0f, 0.9f};
+            for (usize i = 0; i + 1 < rim_.size(); ++i) segments_.push_back(Segment3D{rim_[i], rim_[i + 1], c});
+        }
         // Pixels -> the 2D overlay path: a camera with one pixel per metre centred on the viewport.
         EditorCamera2D px_cam;
         px_cam.pixels_per_meter = 1.0f;
@@ -327,6 +397,74 @@ private:
             return;
         }
         shell.preview().record(cmd, empty_, v.target, v.size, px_cam, lines_.span(), math::Color{0.09f, 0.09f, 0.1f, 1.0f});
+    }
+
+    // ---- terrain sculpting (Terrain panel, M-TERRAIN 4) ----
+    // Active in the orbit view when the sculpt toggle is on and the single selected entity has a
+    // Terrain3D. Left drag on the terrain applies the brush each frame (scaled by the frame time;
+    // holes per dab), Ctrl applies the opposite op, Alt leaves the drag to the orbit. The stroke
+    // re-bakes every 0.2 s so the view follows, and once more on release: one undo step.
+    bool sculpting(EditorShell& shell) {
+        EditorScene& scene = shell.scene();
+        if (!shell.view().terrain_sculpt || shell.playing() || scene.selection().items().size() != 1) return false;
+        return shell.terrain().bind(shell.session(), scene.selection().items()[0]);
+    }
+
+    bool sculpt_terrain(EditorShell& shell, bool hovered, math::vec2 mouse) {
+        brush_hover_ = false;
+        TerrainEditor& te = shell.terrain();
+        if (!sculpting(shell)) {
+            if (te.in_stroke()) finish_sculpt(shell);
+            return false;
+        }
+        const ImGuiIO& io = ImGui::GetIO();
+        math::vec3 origin, dir, hit;
+        math::vec2 local;
+        pixel_ray(shell.orbit().camera(), size_, mouse, origin, dir);
+        const bool on = hovered && te.raycast(shell.scene(), origin, dir, hit, local);
+        brush_hover_ = on;
+        brush_local_ = local;
+        if (!te.in_stroke()) {
+            if (!on || io.KeyAlt || !ImGui::IsMouseClicked(ImGuiMouseButton_Left)) return false;
+            if (te.brush.op == TerrainBrushOp::Flatten) te.brush.target = te.doc().height_at(local.x, local.y);
+            te.begin_stroke();
+            flush_timer_ = 0.0f;
+        }
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+            finish_sculpt(shell);
+            return true;
+        }
+        if (on) {
+            const TerrainBrushOp op = te.brush.op;
+            if (io.KeyCtrl) {
+                switch (op) {
+                    case TerrainBrushOp::Raise: te.brush.op = TerrainBrushOp::Lower; break;
+                    case TerrainBrushOp::Lower: te.brush.op = TerrainBrushOp::Raise; break;
+                    case TerrainBrushOp::Hole: te.brush.op = TerrainBrushOp::Fill; break;
+                    case TerrainBrushOp::Fill: te.brush.op = TerrainBrushOp::Hole; break;
+                    default: break;
+                }
+            }
+            const bool per_dab = te.brush.op == TerrainBrushOp::Hole || te.brush.op == TerrainBrushOp::Fill;
+            te.dab(local, per_dab ? 1.0f : io.DeltaTime);
+            te.brush.op = op;
+        }
+        flush_timer_ += io.DeltaTime;
+        if (flush_timer_ >= 0.2f && te.dirty()) {
+            flush_timer_ = 0.0f;
+            if (Result<f64> r = te.flush(shell.session()); !r) log_terrain_error(r.error());
+        }
+        return true;
+    }
+
+    void finish_sculpt(EditorShell& shell) {
+        if (Result<f64> r = shell.terrain().end_stroke(shell.session()); !r) log_terrain_error(r.error());
+    }
+
+    static void log_terrain_error(const Error& e) {
+        FixedString<512> msg;
+        format_error(e, msg);
+        MCE_LOG_ERROR("editor: terrain save failed: {}", msg.view());
     }
 
     // ---- tile painting (Tilemap panel, ADR-0030 §8) ----
@@ -439,7 +577,14 @@ private:
     rhi::TextureHandle target_;
     rhi::Extent2D size_;
     Array<OverlayLine> lines_;
+    Array<kit::PerceptionLine> perception_;
+    Array<kit::RoadLine> roads_;
+    Array<kit::GameplayLine> gameplay_;
     Array<Segment3D> segments_;
+    Array<math::vec3> rim_;
+    bool brush_hover_ = false;
+    math::vec2 brush_local_{};
+    f32 flush_timer_ = 0.0f;
     World empty_;  // the orbit view draws overlays only
     bool orbiting_ = false;
     EntityId hover_ = kNoEntity;
@@ -458,6 +603,25 @@ private:
 class ConsolePanel final : public IEditorPanel {
 public:
     const char* name() const override { return "Console"; }
+
+    // The item just drawn names a script line (M-SCRIPT 4b): double-click opens the file in the
+    // system's editor, the context menu copies "scripts/x.luau:3" for it.
+    static void script_line_actions(EditorShell& shell, const ScriptLocation& where) {
+        StringView rel = where.path;
+        if (rel.starts_with("assets/")) rel = rel.substr(7);
+        char label[320];
+        std::snprintf(label, sizeof(label), "%.*s:%u", static_cast<int>(rel.size()), rel.data(), where.line);
+        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && shell.session().project().is_open()) {
+            ImGui::SetClipboardText(label);  // so an editor's "go to line" can take it
+            const auto abs = shell.session().project().asset_path(rel);
+            if (!open_file_externally(abs.c_str())) MCE_LOG_WARN("console: no application opens {}", abs.c_str());
+        }
+        if (ImGui::BeginPopupContextItem("##script_line")) {
+            if (ImGui::MenuItem("Copy script:line")) ImGui::SetClipboardText(label);
+            ImGui::EndPopup();
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Double-click opens %s", label);
+    }
 
     void draw(EditorShell& shell) override {
         ConsoleModel& console = shell.console();
@@ -494,7 +658,16 @@ public:
                 for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
                     const log::ConsoleLine& l = console.line(visible_[static_cast<usize>(row)]);
                     ImGui::PushStyleColor(ImGuiCol_Text, level_color(l.level));
-                    ImGui::TextUnformatted(l.text.c_str(), l.text.c_str() + l.text.view().size());
+                    ScriptLocation where;
+                    if (find_script_location(l.text.view(), where)) {
+                        // A script error: double-click opens the script, right-click copies "path:line".
+                        ImGui::PushID(row);
+                        ImGui::Selectable(l.text.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick);
+                        script_line_actions(shell, where);
+                        ImGui::PopID();
+                    } else {
+                        ImGui::TextUnformatted(l.text.c_str(), l.text.c_str() + l.text.view().size());
+                    }
                     ImGui::PopStyleColor();
                 }
             }
@@ -618,6 +791,21 @@ void add_default_panels(EditorShell& shell) {
     add_play_panel(shell);
     add_asset_panel(shell);
     add_tilemap_panel(shell);
+    add_terrain_panel(shell);
+    add_ui_document_panel(shell);
+    add_timeline_panel(shell);
+    add_animation_panel(shell);
+    add_bt_panel(shell);
+    add_skeleton_panel(shell);
+    add_material_panel(shell);
+    add_particle_panel(shell);
+    add_scenes_panel(shell);
+    add_sequence_panel(shell);
+    add_strings_panel(shell);
+    add_source_panel(shell);
+    add_mixer_panel(shell);
+    add_layout_panel(shell);
+    add_project_settings_panel(shell);
 }
 
 }  // namespace mce::editor

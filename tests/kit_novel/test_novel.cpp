@@ -5,15 +5,22 @@
 #include <doctest/doctest.h>
 
 #include <cstring>
+#include <string>
+#include <vector>
 
 #include "mce/audio/components.h"
 #include "mce/ecs/save.h"
 #include "mce/ecs/transform.h"
 #include "mce/input/ecs.h"
+#include "mce/cook/timeline_text.h"
+#include "mce/kit/cinematic.h"
 #include "mce/kit/components.h"
+#include "mce/kit/timeline.h"
 #include "mce/kit/novel.h"
 #include "mce/loc/loc.h"
+#include "mce/convar.h"
 #include "mce/platform/haptics.h"
+#include "mce/platform/screen_reader.h"
 #include "novel_fixture.h"
 
 using namespace mce;
@@ -164,6 +171,55 @@ TEST_CASE("novel: the bot plays a run through a game command to its policy's end
     CHECK(first.n().ending == static_cast<u8>(fx::Ending::Quiet));
 }
 
+TEST_CASE("novel: @cutscene plays a timeline as a cutscene and the story goes on when it ends or is skipped") {
+    for (const bool skip : {false, true}) {
+        Novel g(0);
+        kit::install_timelines(g.w, nullptr);
+        kit::install_cinematic(g.w);
+        cook::TimelineDocument d;
+        d.name = "intro";
+        d.duration = 0.5f;
+        Array<byte> payload;
+        cook::build_timeline_chunk(d, payload);
+        const asset::Guid guid{0x7e400000'00004000ull, 0x8000000000000009ull};
+        REQUIRE(g.w.resource<kit::TimelineRegistry>().define(guid, payload.span()));
+        g.n().timelines[1] = guid;  // what the pack's timelines/intro.mctimeline gives a cooked game
+        u16 theatre = 0;
+        for (u32 i = 0; i < fx::kProgram.label_count; ++i)
+            if (std::strcmp(fx::kProgram.labels[i].name, "theatre") == 0) theatre = fx::kProgram.labels[i].op;
+        REQUIRE(theatre != 0);
+        // A saved run standing at the label: the title menu offers Continue.
+        g.w.query<nv::StoryState&>().each([&](nv::StoryState& st) { st.pc = theatre; });
+        g.step();  // boot: the title menu
+        g.step();
+        input::InputState enter;
+        enter.confirm_pressed = true;
+        g.step(enter);  // Continue: the run resumes at the label
+        REQUIRE(g.n().mode == nv::Mode::Cutscene);
+        g.step();  // the cutscene entity arrives at the end of the tick that spawned it
+        const Entity e = g.n().cutscene;
+        REQUIRE(g.w.alive(e));
+        CHECK(g.w.try_get<kit::Cutscene>(e)->active);
+        CHECK_FALSE(g.w.cutscene_held());  // the novel's own systems watch it
+        u32 ticks = 0;
+        while (g.n().mode == nv::Mode::Cutscene && ticks < 120) {
+            input::InputState in;
+            if (skip) {
+                in.action_count = 1;
+                in.action_names[0] = StringId("Cancel");
+                in.actions[0].held = true;
+                in.actions[0].held_time = 2.0f;
+            }
+            g.step(in);
+            ++ticks;
+        }
+        CHECK(g.n().finished);  // @end after the cutscene
+        CHECK(ticks < (skip ? 5u : 40u));
+        g.step();
+        CHECK_FALSE(g.w.alive(e));
+    }
+}
+
 TEST_CASE("novel: a player's Enter starts a run and reads it") {
     Novel g(0);
     g.n().instant_text = true;
@@ -174,6 +230,42 @@ TEST_CASE("novel: a player's Enter starts a run and reads it") {
     for (u32 i = 0; i < 400 && !g.n().finished; ++i) g.step(i % 2 == 0 ? enter : input::InputState{});
     CHECK(g.n().finished);
     CHECK(g.n().ending != 0);
+}
+
+TEST_CASE("screen reader (M-ACCESS): the stage says the title row, each finished page with its speaker, and the choice") {
+    ConVar* reader = ConVar::find(StringId("access.screen_reader"));
+    REQUIRE(reader != nullptr);
+    reader->set_int(2);  // always: no reader runs here
+    std::vector<std::string> said;
+    platform::screen_reader::set_sink([](void* user, StringView text) { static_cast<std::vector<std::string>*>(user)->emplace_back(text); },
+                                      &said);
+    Novel g(0);
+    g.n().instant_text = true;
+    g.step();
+    g.step();
+    REQUIRE(g.n().mode == nv::Mode::Title);
+    REQUIRE(said.size() == 1);
+    CHECK(said[0] == "New game, 1 of 1");
+    input::InputState enter;
+    enter.confirm_pressed = true;
+    for (u32 i = 0; i < 400 && g.n().mode != nv::Mode::Choice; ++i) g.step(i % 2 == 0 ? enter : input::InputState{});
+    REQUIRE(g.n().mode == nv::Mode::Choice);
+    for (u32 i = 0; i < 4; ++i) g.step();  // nothing new: nothing said again
+    const std::vector<std::string> want{"New game, 1 of 1", "The harbour is quiet.", "Mira: Morning.", "Wave back, 1 of 2"};
+    CHECK(said == want);
+    input::InputState down;
+    down.move.y = -1.0f;
+    g.step(down);
+    g.step();
+    CHECK(said.back() == "Walk on, 2 of 2");
+
+    reader->set_int(0);  // never: the stage stays quiet
+    const size_t before = said.size();
+    g.step(enter);
+    for (u32 i = 0; i < 10; ++i) g.step();
+    CHECK(said.size() == before);
+    platform::screen_reader::set_sink(nullptr, nullptr);
+    reader->set_int(1);
 }
 
 TEST_CASE("dialogue: a conversation runs from a label, a variable gates its options") {
@@ -315,6 +407,84 @@ TEST_CASE("translations (M-MOBILE 11e): the language chain picks a table; pages,
     CHECK(nv::scale_reveal(6, 12, 8) == 4);
     CHECK(nv::scale_reveal(12, 12, 8) == 8);
     CHECK(nv::scale_reveal(nv::kRevealAll, 12, 8) == 8);
+}
+
+namespace {
+
+// SBA-59: the kit's own words and the story's titles, Turkish over the English base table.
+loc::Localization kit_words() {
+    loc::Localization l;
+    loc::StringTable en;
+    en.set_locale("en");
+    REQUIRE(en.add("story.title", "Fixture"));
+    REQUIRE(en.add("story.ending.quiet", "Quiet"));
+    l.add_table(std::move(en));
+    loc::StringTable tr;
+    tr.set_locale("tr");
+    REQUIRE(tr.add("story.title", "Deneme"));
+    REQUIRE(tr.add("story.ending.quiet", "Sessiz son"));
+    REQUIRE(tr.add("novel.new_game", "Yeni oyun"));
+    REQUIRE(tr.add("novel.pages_read", "{count} sayfa okundu"));
+    REQUIRE(tr.add("novel.go_on", "Devam için Enter."));
+    REQUIRE(tr.add("novel.go_on.touch", "Devam için dokun."));
+    REQUIRE(tr.add("novel.ending_of", "Son {n} / {total}"));
+    l.add_table(std::move(tr));
+    REQUIRE(l.set_locale("tr"));
+    return l;
+}
+
+std::string stage_text(World& w, nv::StageRole role, u8 index) {
+    std::string out;
+    w.query<const nv::StagePart&, const kit::TextLabel&>().each([&](const nv::StagePart& sp, const kit::TextLabel& tl) {
+        if (sp.role == role && sp.index == index) out.assign(tl.text.view().data(), tl.text.view().size());
+    });
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("kit words (SBA-59): the title screen speaks the player's language; a key no table has keeps English") {
+    Novel g(0);
+    g.w.set_resource(kit_words());
+    g.step();
+    REQUIRE(g.n().mode == nv::Mode::Title);
+    g.step();
+    CHECK(stage_text(g.w, nv::StageRole::Title, 0) == "Deneme");
+    CHECK(stage_text(g.w, nv::StageRole::ChoiceText, 0) == "Yeni oyun");
+
+    Novel plain(0);  // no Localization: the story's own title and the English rows
+    plain.step();
+    plain.step();
+    CHECK(stage_text(plain.w, nv::StageRole::Title, 0) == "Fixture");
+    CHECK(stage_text(plain.w, nv::StageRole::ChoiceText, 0) == "New game");
+}
+
+TEST_CASE("kit words (SBA-59): panel lines, counts, placeholders, the touch wording and the English fallback") {
+    const loc::Localization tr = kit_words();
+    char buf[64];
+    nv::kit_count(&tr, "novel.pages_read", 3, "{count} page read", "{count} pages read", buf, sizeof(buf));
+    CHECK(std::string(buf) == "3 sayfa okundu");
+    nv::kit_count(nullptr, "novel.pages_read", 1, "{count} page read", "{count} pages read", buf, sizeof(buf));
+    CHECK(std::string(buf) == "1 page read");
+    nv::kit_count(nullptr, "novel.pages_read", 7, "{count} page read", "{count} pages read", buf, sizeof(buf));
+    CHECK(std::string(buf) == "7 pages read");
+
+    nv::kit_text(&tr, "novel.go_on", "Enter to go on.", buf, sizeof(buf));
+    CHECK(std::string(buf) == "Devam için Enter.");
+    nv::kit_text(&tr, "novel.go_on", "Tap to go on.", buf, sizeof(buf), {}, true);
+    CHECK(std::string(buf) == "Devam için dokun.");
+    nv::kit_text(&tr, "novel.continue", "Continue", buf, sizeof(buf));  // no row: English, never the key
+    CHECK(std::string(buf) == "Continue");
+
+    const loc::Arg args[] = {{"n", "2"}, {"total", "2"}};
+    nv::kit_text(&tr, "novel.ending_of", "Ending {n} of {total}", buf, sizeof(buf), args);
+    CHECK(std::string(buf) == "Son 2 / 2");
+    nv::kit_text(&tr, "story.ending.quiet", "Quiet", buf, sizeof(buf));
+    CHECK(std::string(buf) == "Sessiz son");
+
+    char small[8];  // a cut never splits a code point: "Devam i" + the two bytes of "ç" do not fit
+    nv::kit_text(&tr, "novel.go_on", "", small, sizeof(small));
+    CHECK(std::string(small) == "Devam i");
 }
 
 TEST_CASE("translations (M-MOBILE 11e): the run, its saves and its hash are the same in every language") {
@@ -465,4 +635,24 @@ TEST_CASE("pointer (M-MOBILE 11f): NPC dialogue: the box finishes the typewriter
     step(at(r.rows[2]));  // "Leave"
     CHECK(!g.d().active);
     CHECK(platform::haptics::stats().played == played + 1);
+}
+
+TEST_CASE("novel: utf8_points counts code points and utf8_prefix cuts on a code point boundary") {
+    CHECK(nv::utf8_points("") == 0);
+    CHECK(nv::utf8_points("abc") == 3);
+    CHECK(nv::utf8_points("\xC3\xA7ok g\xC3\xBCzel") == 9);  // two-byte letters count once
+    CHECK(nv::utf8_points("\xE2\x82\xAC") == 1);             // a three-byte euro sign
+    CHECK(nv::utf8_points("a\xF0\x9F\x98\x80z") == 3);       // a four-byte emoji
+
+    const StringView s("\xC3\xA7ok");  // "çok", 4 bytes, 3 points
+    CHECK(nv::utf8_prefix(s, 0).empty());
+    CHECK(nv::utf8_prefix(s, 1) == StringView("\xC3\xA7"));  // never half of the two-byte letter
+    CHECK(nv::utf8_prefix(s, 2) == StringView("\xC3\xA7o"));
+    CHECK(nv::utf8_prefix(s, 3) == s);
+    CHECK(nv::utf8_prefix(s, 99) == s);  // more points than there are: all of it
+    CHECK(nv::utf8_prefix("", 5).empty());
+    const StringView e("a\xF0\x9F\x98\x80z");
+    CHECK(nv::utf8_prefix(e, 2) == StringView("a\xF0\x9F\x98\x80"));
+    // The prefix points back into the same bytes.
+    CHECK(nv::utf8_prefix(e, 1).data() == e.data());
 }

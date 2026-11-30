@@ -7,6 +7,8 @@
 #include <thread>
 
 #include "mce/asset/file_io.h"
+#include "mce/asset/items_format.h"
+#include "mce/asset/roads_format.h"
 #include "mce/asset/xxhash.h"
 #include "mce/log.h"
 
@@ -22,7 +24,17 @@ bool chunk_type_for_asset_name(StringView name, ChunkType& out) {
         {Shader::name, Shader::chunk},   {Sfx::name, Sfx::chunk},   {Font::name, Font::chunk},
         {Atlas::name, Atlas::chunk},     {Scene::name, Scene::chunk}, {InputMap::name, InputMap::chunk},
         {Prefab::name, Prefab::chunk},   {Tilemap::name, Tilemap::chunk},
-        {ParticlePreset::name, ParticlePreset::chunk}, {Sequence::name, Sequence::chunk},
+        {ParticlePreset::name, ParticlePreset::chunk}, {Sequence::name, Sequence::chunk}, {Timeline::name, Timeline::chunk},
+        {SpriteSheet::name, SpriteSheet::chunk}, {AnimGraph::name, AnimGraph::chunk},
+        {UiDocument::name, UiDocument::chunk}, {UiTheme::name, UiTheme::chunk},
+        {Terrain::name, Terrain::chunk},
+        {NavMesh::name, NavMesh::chunk},
+        {Video::name, Video::chunk},
+        {BehaviorTree::name, BehaviorTree::chunk},
+        {Skeleton2D::name, Skeleton2D::chunk},
+        {Script::name, Script::chunk},
+        {RoadNetwork::name, RoadNetwork::chunk},
+        {ItemCatalogChunk::name, ItemCatalogChunk::chunk},
     };
     for (const Pair& p : kTable) {
         if (name == p.name) {
@@ -35,7 +47,7 @@ bool chunk_type_for_asset_name(StringView name, ChunkType& out) {
 
 namespace {
 
-constexpr usize kTypeSlots = 16;
+constexpr usize kTypeSlots = AssetSystem::kPlaceholderSlots;
 
 usize slot(ChunkType t) {
     const usize i = static_cast<usize>(t);
@@ -57,6 +69,7 @@ u8 supported_major(ChunkType t) {
         case ChunkType::Tilemap: return TILEMAP_VERSION;
         case ChunkType::ParticlePreset: return PARTICLE_VERSION;
         case ChunkType::Sequence: return SEQUENCE_VERSION;
+        case ChunkType::Timeline: return TIMELINE_VERSION;
         case ChunkType::Shader: return SHADER_VERSION;
         case ChunkType::Mesh: return MESH_VERSION;
         case ChunkType::ModInfo: return MOD_INFO_VERSION;
@@ -64,6 +77,19 @@ u8 supported_major(ChunkType t) {
         case ChunkType::RemoteConfig: return REMOTE_CONFIG_VERSION;
         case ChunkType::GameServicesCatalog: return GAME_SERVICES_CATALOG_VERSION;
         case ChunkType::StringTable: return STRING_TABLE_VERSION;
+        case ChunkType::SpriteSheet: return SPRITESHEET_VERSION;
+        case ChunkType::AnimGraph: return ANIMGRAPH_VERSION;
+        case ChunkType::UiDocument: return UI_DOCUMENT_VERSION;
+        case ChunkType::UiTheme: return UI_THEME_VERSION;
+        case ChunkType::Terrain: return TERRAIN_VERSION;
+        case ChunkType::NavMesh: return NAVMESH_VERSION;
+        case ChunkType::Video: return VIDEO_VERSION;
+        case ChunkType::BehaviorTree: return BEHAVIOR_TREE_VERSION;
+        case ChunkType::Skeleton2D: return SKELETON2D_VERSION;
+        case ChunkType::Script: return SCRIPT_VERSION;
+        case ChunkType::RoadNetwork: return ROAD_NETWORK_VERSION;
+        case ChunkType::ConvarDefaults: return CONVAR_DEFAULTS_VERSION;
+        case ChunkType::ItemCatalog: return ITEM_CATALOG_VERSION;
         default: return 0;
     }
 }
@@ -160,6 +186,12 @@ struct AssetSystem::AsyncLoader {
     bool stop = false;
     std::thread thread;
 
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+    // A browser build without pthreads (ADR-0039) has no loader thread: a job is read when it is
+    // queued, and the next pump hands it over as usual.
+    AsyncLoader() = default;
+    void push(const Job& job) { done.push_back(load(job)); }
+#else
     AsyncLoader() : thread([this] { run(); }) {}
     ~AsyncLoader() {
         {
@@ -177,6 +209,21 @@ struct AssetSystem::AsyncLoader {
         }
         wake.notify_one();
     }
+#endif
+
+    static Done load(const Job& job) {
+        Done d;
+        d.id = job.id;
+        if (Result<void> r = read_file(job.file.view(), d.bytes); !r) {
+            d.error = r.error().code;
+        } else if (xxh64(d.bytes.data(), d.bytes.size()) != job.content_hash) {
+            d.error = Errc::CrcMismatch;
+        } else if (auto v = ContainerView::open(d.bytes.span(), job.file.view(), OpenOptions{job.verify}); !v) {
+            d.error = v.error().code;
+        }
+        if (d.error != Errc::Ok) d.bytes = Array<byte>();
+        return d;
+    }
 
     void run() {
         for (;;) {
@@ -192,16 +239,7 @@ struct AssetSystem::AsyncLoader {
                 }
                 ++busy;
             }
-            Done d;
-            d.id = job.id;
-            if (Result<void> r = read_file(job.file.view(), d.bytes); !r) {
-                d.error = r.error().code;
-            } else if (xxh64(d.bytes.data(), d.bytes.size()) != job.content_hash) {
-                d.error = Errc::CrcMismatch;
-            } else if (auto v = ContainerView::open(d.bytes.span(), job.file.view(), OpenOptions{job.verify}); !v) {
-                d.error = v.error().code;
-            }
-            if (d.error != Errc::Ok) d.bytes = Array<byte>();
+            Done d = load(job);
             {
                 std::lock_guard<std::mutex> lock(mutex);
                 done.push_back(std::move(d));
@@ -241,6 +279,17 @@ Result<void> AssetSystem::mount_one(StringView root, MountOptions opt) {
     const u32 mount_index = static_cast<u32>(mounts_.size());
     for (u32 i = 0; i < manifest.size(); ++i) {
         const ManifestEntry& e = manifest.entry(i);
+        if (e.type == ChunkType::Script && !opt.allow_code) {
+            MCE_LOG_WARN("asset {}: {} carries a script, which only the game's own pack may do; ignored", asset::to_string(e.guid()).view(),
+                         root);
+            continue;
+        }
+        if (e.type == ChunkType::ConvarDefaults && !opt.allow_code) {
+            // The same trust line: convars include file paths the player opens, so a mod cannot set defaults.
+            MCE_LOG_WARN("asset {}: {} carries convar defaults, which only the game's own pack may do; ignored",
+                         asset::to_string(e.guid()).view(), root);
+            continue;
+        }
         if (const AssetKey* k = by_guid_.find(e.guid())) {
             // Earlier roots win (a mod over the game), but only with the same type: an override
             // that changes it would break every reference the later root's content makes, so the
@@ -300,9 +349,14 @@ void AssetSystem::become_resident(Row& row, AssetKey key) {
     row.state = State::Resident;
     row.generation = next_generation(row.generation);
     row.stale_logged = false;
-    if (auto u = upload(row, key); !u)
-        MCE_LOG_WARN("gpu upload failed: {} ({})", StringView(strings_.data() + row.path_offset, row.path_size),
-                     errc_name(u.error().code));
+    if (auto u = upload(row, key); !u) {
+        // An unsupported texture format was already logged once, with the fix; no per-asset line for it.
+        const bool refusal = u.error().code == Errc::Unsupported && u.error().stage &&
+                             std::strcmp(u.error().stage, "render.texture.format") == 0;
+        if (!refusal)
+            MCE_LOG_WARN("gpu upload failed: {} ({})", StringView(strings_.data() + row.path_offset, row.path_size),
+                         errc_name(u.error().code));
+    }
 }
 
 Result<AnyHandle> AssetSystem::load_any(AssetKey key, ChunkType type) {

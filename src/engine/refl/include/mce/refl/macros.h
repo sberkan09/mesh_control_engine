@@ -13,7 +13,7 @@
 // Each field is either a bare member name or `(name, attributes...)`. Attributes:
 //   Range{min, max}   editor drag limits (sets FieldFlags::EditorRange)
 //   Help{"text"}      tooltip / doc string
-//   ReadOnly, Transient, Save   FieldFlags bits
+//   ReadOnly, Transient, Save, Replicated, WorldPoint   FieldFlags bits
 //
 // MCE_COMPONENT marks the type as an ECS component (TypeFlags::Component) and enforces the
 // component rule: trivially copyable, standard layout. MCE_REFL_STRUCT reflects a plain value
@@ -49,6 +49,8 @@ struct Flag {
 inline constexpr Flag ReadOnly{FieldFlags::ReadOnly};
 inline constexpr Flag Transient{FieldFlags::Transient};
 inline constexpr Flag Save{FieldFlags::Save};
+inline constexpr Flag Replicated{FieldFlags::Replicated};
+inline constexpr Flag WorldPoint{FieldFlags::WorldPoint};  // Vec3 fields (or fixed arrays of them); others are ignored
 }  // namespace attr
 
 namespace detail {
@@ -193,6 +195,12 @@ private:
     static_assert(std::is_trivially_copyable_v<T>, "components must be trivially copyable (no heap, " \
                                                    "no destructors)");                                \
     MCE_REFL_TYPE_(T, ::mce::refl::TypeFlags::Component, __VA_ARGS__)
+
+// Reflected ECS event (an EventQueue<T> payload): plain, trivially copyable; scripts read and push
+// it by name (M-SCRIPT 2).
+#define MCE_EVENT(T, ...)                                                                              \
+    static_assert(std::is_trivially_copyable_v<T>, "events must be trivially copyable");              \
+    MCE_REFL_TYPE_(T, ::mce::refl::TypeFlags::Event, __VA_ARGS__)
 
 // Reflected plain value struct (nested field type, settings schema, save header...).
 #define MCE_REFL_STRUCT(T, ...) MCE_REFL_TYPE_(T, ::mce::refl::TypeFlags::None, __VA_ARGS__)

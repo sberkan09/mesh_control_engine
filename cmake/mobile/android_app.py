@@ -26,11 +26,28 @@ MceActivity's mceBilling* methods; one with ad placements gets android/ads/MceAd
 Ads and UMP (GMA, UMP), the mceAds* methods and its AdMob app id in the manifest. mce_platform calls
 both over JNI. Other games get none of it, and their store and ad backends are "none".
 
+Live services vendor (M-LIVEOPS steps 1 and 3): with MCE_FIREBASE_ANDROID_CONFIG pointing at the project's
+google-services.json (from the Firebase console; it is kept out of the repository and handed to the
+build through the environment), the game gets android/firebase/MceFirebase.java, the Firebase BoM with
+Analytics, Crashlytics NDK and Remote Config (FIREBASE_* below), the google-services and Crashlytics Gradle plugins,
+MceActivity's mceFirebase* methods and manifest flags that start both SDKs with collection off until
+the player consents. The release build uploads the unstripped library's symbols to Crashlytics
+(uploadCrashlyticsSymbolFileRelease). Without the variable nothing of Firebase is stamped in and
+platform::firebase::backend() is "none".
+
+Game services (M-LIVEOPS step 2): a game with a .mcservices, shipped with MCE_PLAY_GAMES_APP_ID set to
+its Play Games project id (the number in the Play Console's Play Games Services setup; public, so it may
+also sit in a CI variable), gets android/games/MceGames.java, Play Games Services v2 (PLAY_GAMES), the
+mceGames* methods and the project id in the manifest; platform::game_services then speaks to Play Games
+over JNI. Without the variable nothing is stamped and game services stay on the device.
+
 Review prompt (M-MOBILE step 11c): every game gets android/review/MceReview.java, Play In-App Review
 (PLAY_REVIEW) and MceActivity's mceReviewRequest, which platform::request_review() calls over JNI.
 
 Haptics (M-MOBILE step 11d): every game gets android/haptics/MceHaptics.java (the vibrator's predefined
 effects; the manifest's VIBRATE permission) and MceActivity's mceHaptic, which platform::haptics::play() calls.
+Screen reader (M-ACCESS step 4): MceActivity's mceScreenReaderOn and mceAnnounce (TalkBack), which
+platform::screen_reader calls.
 
 Tooling: ANDROID_HOME (default ~/Library/Android/sdk), ANDROID_NDK_HOME (default: the newest NDK in
 the SDK), JAVA_HOME (default: /usr/libexec/java_home -v 17, then Homebrew's openjdk@17).
@@ -61,6 +78,90 @@ PLAY_BILLING = "com.android.billingclient:billing:7.1.1"
 GMA = "com.google.android.gms:play-services-ads:23.6.0"
 UMP = "com.google.android.ump:user-messaging-platform:3.1.0"
 PLAY_REVIEW = "com.google.android.play:review:2.0.2"
+FIREBASE_BOM = "com.google.firebase:firebase-bom:33.7.0"
+FIREBASE_LIBS = ["com.google.firebase:firebase-analytics", "com.google.firebase:firebase-crashlytics-ndk",
+                 "com.google.firebase:firebase-config"]
+GOOGLE_SERVICES_PLUGIN = "com.google.gms:google-services:4.4.2"
+PLAY_GAMES = "com.google.android.gms:play-services-games-v2:20.1.2"
+CRASHLYTICS_PLUGIN = "com.google.firebase:firebase-crashlytics-gradle:3.0.2"
+
+# MceActivity's bridge to MceFirebase, for platform/firebase.h's JNI calls (src/engine/platform/src/firebase.cpp).
+FIREBASE_METHODS = '''
+    // ---- live services vendor (mce_platform's firebase over JNI, cmake/mobile/android/firebase) ----
+    private org.meshcontrol.firebase.MceFirebase firebase;
+
+    public void mceFirebaseStart() {
+        if (firebase == null) firebase = new org.meshcontrol.firebase.MceFirebase(this);
+    }
+    public void mceFirebaseCollection(int collection) { if (firebase != null) firebase.setCollection(collection); }
+    public void mceFirebaseEvent(String name, String[] keys, int[] kinds, long[] ints, double[] floats, String[] strings) {
+        if (firebase != null) firebase.logEvent(name, keys, kinds, ints, floats, strings);
+    }
+    public void mceFirebaseRemoteConfig() {
+        if (firebase != null) firebase.fetchRemoteConfig();
+        else org.meshcontrol.firebase.MceFirebase.nativeConfigDone(false);
+    }
+'''
+
+# MceActivity's bridge to MceGames, for platform/game_services.h's JNI calls (src/engine/platform/src/game_services.cpp).
+GAMES_METHODS = '''
+    // ---- game services (mce_platform's game_services over JNI, cmake/mobile/android/games) ----
+    private org.meshcontrol.games.MceGames games;
+
+    public void mceGamesStart() {
+        if (games == null) games = new org.meshcontrol.games.MceGames(this);
+    }
+    public void mceGamesSignIn(boolean interactive) { games.signIn(interactive); }
+    public void mceGamesAchievement(String id, int steps, int total, int tag) { games.achievement(id, steps, total, tag); }
+    public void mceGamesScore(String id, long score, int tag) { games.score(id, score, tag); }
+    public void mceGamesRead(String name, int tag) { games.read(name, tag); }
+    public void mceGamesWrite(String name, byte[] bytes, int tag) { games.write(name, bytes, tag); }
+    public void mceGamesShowAchievements() { games.showAchievements(); }
+    public void mceGamesShowLeaderboard(String id) { games.showLeaderboard(id); }
+'''
+
+GAMES_META = ('''
+        <meta-data android:name="com.google.android.gms.games.APP_ID" android:value="@string/mce_play_games_app_id" />''')
+
+
+def game_services_catalogs(art):
+    """Paths of the game's .mcservices files."""
+    out = []
+    src = art.get("source")
+    if src and os.path.isdir(src):
+        for root, _, files in os.walk(src):
+            out += [os.path.join(root, f) for f in sorted(files) if f.endswith(".mcservices")]
+    return out
+
+
+def play_games_app_id(art):
+    """MCE_PLAY_GAMES_APP_ID for a game with a .mcservices, or None (game services stay on the device)."""
+    app = os.environ.get("MCE_PLAY_GAMES_APP_ID", "").strip()
+    if not game_services_catalogs(art):
+        return None
+    if not app:
+        print(f"ship: {art['name']} has a .mcservices but MCE_PLAY_GAMES_APP_ID is not set; "
+              "its game services stay on the device", flush=True)
+        return None
+    if not app.isdigit():
+        sys.exit(f"ship: MCE_PLAY_GAMES_APP_ID={app} is not a Play Games project id (digits only)")
+    return app
+
+
+# Both SDKs start with collection off: nothing leaves the device before the player consents.
+FIREBASE_META = ('''
+        <meta-data android:name="firebase_analytics_collection_enabled" android:value="false" />
+        <meta-data android:name="firebase_crashlytics_collection_enabled" android:value="false" />''')
+
+
+def firebase_config():
+    """The project's google-services.json from MCE_FIREBASE_ANDROID_CONFIG, or None."""
+    path = os.environ.get("MCE_FIREBASE_ANDROID_CONFIG")
+    if not path:
+        return None
+    if not os.path.isfile(path):
+        sys.exit(f"ship: MCE_FIREBASE_ANDROID_CONFIG={path} does not exist")
+    return path
 
 # MceActivity's bridge to MceBilling, for platform/store.h's JNI calls (src/engine/platform/src/store.cpp).
 BILLING_METHODS = '''
@@ -115,6 +216,27 @@ HAPTICS_METHODS = '''
     public void mceHaptic(int preset) {
         if (haptics == null) haptics = new org.meshcontrol.haptics.MceHaptics(this);
         haptics.play(preset);
+    }
+'''
+
+# MceActivity's screen reader bridge, for platform/screen_reader.h's JNI calls
+# (src/engine/platform/src/screen_reader.cpp): TalkBack's state and its announcements.
+ACCESS_METHODS = '''
+    // ---- screen reader (mce_platform's screen_reader over JNI) ----
+    public boolean mceScreenReaderOn() {
+        android.view.accessibility.AccessibilityManager am = (android.view.accessibility.AccessibilityManager)
+            getSystemService(android.content.Context.ACCESSIBILITY_SERVICE);
+        return am != null && am.isEnabled() && am.isTouchExplorationEnabled();
+    }
+
+    public void mceAnnounce(final String text) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                android.view.View view = getWindow() != null ? getWindow().getDecorView() : null;
+                if (view != null) view.announceForAccessibility(text);
+            }
+        });
     }
 '''
 
@@ -197,7 +319,8 @@ def stamp(project, art, args, root, build_dir, lib, keystore):
     if not os.path.isdir(sdl_project):
         sys.exit(f"ship: SDL's android-project not found under {build_dir}/_deps (configure the preset first)")
     shutil.rmtree(project, ignore_errors=True)
-    shutil.copytree(TEMPLATE, project, ignore=shutil.ignore_patterns("*.in", "README.md", "MceActivity.java*", "billing", "ads", "review", "haptics"))
+    shutil.copytree(TEMPLATE, project, ignore=shutil.ignore_patterns("*.in", "README.md", "MceActivity.java*", "billing", "ads", "review", "haptics",
+                                                                   "firebase", "games"))
     for name in ("gradlew", "gradlew.bat", "gradle"):
         src = os.path.join(sdl_project, name)
         dst = os.path.join(project, name)
@@ -221,8 +344,15 @@ def stamp(project, art, args, root, build_dir, lib, keystore):
         "BILLING": "",
         "ADS": "",
         "ADS_META": "",
+        "FIREBASE": "",
+        "FIREBASE_META": "",
+        "GAMES": "",
+        "GAMES_META": "",
+        "PLUGINS": "",
+        "CRASHLYTICS": "",
         "REVIEW": REVIEW_METHODS,
         "HAPTICS": HAPTICS_METHODS,
+        "ACCESS": ACCESS_METHODS,
         "DEPENDENCIES": "",
     }
     shop = monetize_info.read(art)
@@ -242,8 +372,45 @@ def stamp(project, art, args, root, build_dir, lib, keystore):
         deps += [GMA, UMP]
         copy_java("ads", "MceAds.java", main)
         print(f"ship: {art['name']} shows ads: Google Mobile Ads ({GMA}) and UMP stamped in, app id {admob_id}", flush=True)
+    firebase = firebase_config()
+    if firebase:
+        fields["FIREBASE"] = FIREBASE_METHODS
+        fields["FIREBASE_META"] = FIREBASE_META
+        fields["PLUGINS"] = "\n    id 'com.google.gms.google-services'\n    id 'com.google.firebase.crashlytics'"
+        # The library is stripped before Gradle runs; Crashlytics reads the unstripped copy from here.
+        fields["CRASHLYTICS"] = ("\n            firebaseCrashlytics {\n                nativeSymbolUploadEnabled true\n"
+                                 "                unstrippedNativeLibsDir file('crashlytics-symbols')\n            }")
+        deps.append(f"platform('{FIREBASE_BOM}')")
+        deps += FIREBASE_LIBS
+        shutil.copy2(firebase, os.path.join(project, "app", "google-services.json"))
+        with open(os.path.join(project, "build.gradle")) as f:
+            root_gradle = f.read()
+        classpath = "        classpath 'com.android.tools.build:"
+        if classpath not in root_gradle:
+            sys.exit("ship: android/build.gradle no longer has the Android Gradle plugin classpath line")
+        root_gradle = root_gradle.replace(classpath, f"        classpath '{GOOGLE_SERVICES_PLUGIN}'\n"
+                                          f"        classpath '{CRASHLYTICS_PLUGIN}'\n" + classpath, 1)
+        with open(os.path.join(project, "build.gradle"), "w") as f:
+            f.write(root_gradle)
+        copy_java("firebase", "MceFirebase.java", main)
+        print(f"ship: {art['name']} reports to Firebase: Crashlytics NDK, Analytics and Remote Config ({FIREBASE_BOM}) stamped in",
+              flush=True)
+    games_app = play_games_app_id(art)
+    if games_app:
+        fields["GAMES"] = GAMES_METHODS
+        fields["GAMES_META"] = GAMES_META
+        deps.append(PLAY_GAMES)
+        values = os.path.join(main, "res", "values")
+        os.makedirs(values, exist_ok=True)
+        with open(os.path.join(values, "mce_games.xml"), "w") as f:
+            f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
+                    f'    <string name="mce_play_games_app_id" translatable="false">{games_app}</string>\n'
+                    '</resources>\n')
+        copy_java("games", "MceGames.java", main)
+        print(f"ship: {art['name']} uses Play Games Services v2 ({PLAY_GAMES}), project {games_app}", flush=True)
     if deps:
-        lines = "".join(f"    implementation '{d}'\n" for d in deps)
+        lines = "".join(f"    implementation {d}\n" if d.startswith("platform(") else f"    implementation '{d}'\n"
+                        for d in deps)
         fields["DEPENDENCIES"] = f"\ndependencies {{\n{lines}}}\n"
     with open(os.path.join(TEMPLATE, "app", "build.gradle.in")) as f:
         text = fill(f.read(), fields)
@@ -294,6 +461,7 @@ def package(art, args, root):
     if not os.environ.get("MCE_ANDROID_KEYSTORE"):
         print("ship: signing with the Android debug keystore (set MCE_ANDROID_KEYSTORE for a store upload)", flush=True)
     aid = stamp(project, art, args, root, build_dir, lib, keystore)
+    firebase = firebase_config()
 
     main = os.path.join(project, "app", "src", "main")
     jni = os.path.join(main, "jniLibs", "arm64-v8a")
@@ -324,7 +492,14 @@ def package(art, args, root):
     with open(os.path.join(assets, "mce_bundle.txt"), "w", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
 
+    if firebase:
+        # Crashlytics' symbol upload reads <dir>/<abi>/lib*.so, the unstripped library.
+        unstripped = os.path.join(project, "app", "crashlytics-symbols", "arm64-v8a")
+        os.makedirs(unstripped)
+        shutil.copy2(lib, unstripped)
     tasks = ["assembleRelease"] + (["bundleRelease"] if args.aab else [])
+    if firebase:
+        tasks.append("uploadCrashlyticsSymbolFileRelease")
     gradlew = os.path.join(project, "gradlew")
     os.chmod(gradlew, 0o755)
     print(f"+ gradlew {' '.join(tasks)}  ({project})", flush=True)

@@ -9,6 +9,9 @@
 
 #include "cook_test_util.h"
 #include "mce/asset/asset_system.h"
+#include "mce/asset/material_interior.h"
+#include "mce/asset/material_retro.h"
+#include "mce/asset/material_translucency.h"
 #include "mce/asset/xxhash.h"
 #include "mce/cook/cook.h"
 #include "mce/cook/envmap.h"
@@ -64,11 +67,24 @@ struct CtLevel {
 };
 MCE_COMPONENT(CtLevel, next)
 
+struct CtCue {
+    AssetRef<Sequence> seq;
+};
+MCE_COMPONENT(CtCue, seq)
+
 struct CtSound {
     AssetRef<Sfx> clip;
     bool loop = false;
 };
 MCE_COMPONENT(CtSound, clip, loop)
+
+// A default that is computed, not a literal: the test moves it to stand in for editing `u32 frame = 0`.
+inline u32 g_drift_default = 10;
+struct CtDrift {
+    u32 value = g_drift_default;
+    u32 other = 1;
+};
+MCE_COMPONENT(CtDrift, value, other)
 
 }  // namespace cooktest
 
@@ -126,7 +142,7 @@ std::string scene_text(const char* tex_ref = kTexGuid) {
 
 std::string material_text() {
     return std::string(R"({ "format": "mce-material", "version": 1, "guid": ")") + kMatGuid +
-           R"(", "base_color": [0.5, 0.5, 0.5, 1], "roughness": 0.25, "alpha_mode": "mask",
+           R"(", "base_color": [0.5, 0.5, 0.5, 1], "roughness": 0.25, "alpha_mode": "mask", "uv_scale": [8, 0.5],
   "textures": { "base_color": "guid:)" + kTexGuid + R"(" } })";
 }
 
@@ -211,6 +227,39 @@ TEST_CASE("cook: full project cooks, then everything is up to date") {
     CHECK(r2.cooked == 0);
     CHECK(r2.up_to_date == 5);
     CHECK(r2.manifest_hash == r1.manifest_hash);
+}
+
+TEST_CASE("cook: a changed C++ component default re-cooks the scenes that omit the field (M-WORKFLOW 6b)") {
+    const std::string root = fresh_dir("cook_default_drift");
+    const std::string scene = std::string(R"({ "format": "mce-scene", "version": 1, "guid": ")") + kSceneGuid +
+                              R"(", "name": "drift", "entities": [
+      { "name": "A", "components": { "CtDrift": { "other": 2 } } } ] })";
+    write_file(root + "/assets/scenes/drift.mcscene", scene);
+    CookService svc;
+    cooktest::g_drift_default = 10;
+    const CookReport r1 = svc.cook(root.c_str(), CookOptions{});
+    INFO(diag_text(r1));
+    REQUIRE(r1.ok());
+    CHECK(r1.cooked == 1);
+    const auto before = snapshot_cooked(root);
+
+    const CookReport same = svc.cook(root.c_str(), CookOptions{});
+    REQUIRE(same.ok());
+    CHECK(same.cooked == 0);
+    CHECK(same.up_to_date == 1);
+
+    cooktest::g_drift_default = 11;
+    const CookReport r2 = svc.cook(root.c_str(), CookOptions{});
+    INFO(diag_text(r2));
+    REQUIRE(r2.ok());
+    CHECK(r2.cooked == 1);
+    CHECK(r2.up_to_date == 0);
+    CHECK(snapshot_cooked(root) != before);
+
+    const CookReport r3 = svc.cook(root.c_str(), CookOptions{});
+    REQUIRE(r3.ok());
+    CHECK(r3.up_to_date == 1);
+    cooktest::g_drift_default = 10;
 }
 
 TEST_CASE("cook: determinism — deleting cooked/ and re-cooking is byte-identical (FR-AST-030)") {
@@ -430,6 +479,10 @@ TEST_CASE("cook: author -> cook -> mount -> load the scene (M2 pipeline)") {
     CHECK(mat.value()->roughness == 0.25f);
     CHECK(mat.value()->texture(MaterialSlot::BaseColor) == G(kTexGuid));
     CHECK((mat.value()->flags & MaterialFlags::AlphaMask) != 0);
+    f32 uv[2];
+    mat.value()->uv_scale(uv);
+    CHECK(uv[0] == 8.0f);  // halves hold these exactly
+    CHECK(uv[1] == 0.5f);
 
     for (AnyHandle h : {AnyHandle(sh.value()), AnyHandle(th.value()), AnyHandle(snd.value()), AnyHandle(fh.value()), AnyHandle(mh.value())})
         as.release(h);
@@ -547,6 +600,116 @@ TEST_CASE("cook: missing sidecar is an error; --adopt writes one") {
     CHECK(svc.cook(root.c_str(), CookOptions{}).ok());
 }
 
+TEST_CASE("cook: the missing-sidecar error names the fix, over MCP and on the command line") {
+    const std::string root = make_project("cook_adopt_hint");
+    write_file(root + "/assets/scripts/new_thing.luau", "return 1\n");
+    write_file(root + "/assets/textures/extra.png", make_gradient_png(2, 2));
+    CookService svc;
+    const CookReport r = svc.cook(root.c_str(), CookOptions{});
+    CHECK(!r.ok());
+    const std::string text = diag_text(r);
+    CHECK(has_diag(r, Errc::MissingSidecar, "scripts/new_thing.luau"));
+    CHECK(text.find("cook_run {\"adopt\": true}") != std::string::npos);
+    CHECK(text.find("mce cook <project> --adopt") != std::string::npos);
+    // The report's failed-file list carries it too, once per file.
+    u32 named = 0;
+    for (const auto& f : r.failed_files)
+        if (std::string(f.file.c_str()).find("new_thing.luau") != std::string::npos && f.code == Errc::MissingSidecar) ++named;
+    CHECK(named == 1);
+}
+
+TEST_CASE("cook: skip_errors cooks the good files and lists the bad ones; no pack from a broken run") {
+    const std::string root = make_project("cook_skip_errors");
+    write_file(root + "/assets/textures/extra.png", make_gradient_png(2, 2));                    // no sidecar
+    write_file(root + "/assets/textures/broken.png", "this is not a png");                      // importer fails
+    write_file(root + "/assets/textures/broken.png.mceasset", sidecar("a1a1a1a1-0000-4000-8000-0000000000b1", "texture"));
+    CookOptions opt;
+    opt.skip_errors = true;
+    opt.pack = true;
+    CookService svc;
+    const CookReport r = svc.cook(root.c_str(), opt);
+    INFO(diag_text(r));
+    CHECK(!r.ok());
+    CHECK(r.cooked == 5);  // the five good assets of the fixture
+    CHECK(r.failed == 1);
+    bool extra = false, broken = false;
+    for (const auto& f : r.failed_files) {
+        const std::string name = f.file.c_str();
+        extra = extra || (name == "assets/textures/extra.png" && f.code == Errc::MissingSidecar);
+        broken = broken || name == "assets/textures/broken.png";
+    }
+    CHECK(extra);
+    CHECK(broken);
+    CHECK(!r.pack_written);
+    CHECK(!fs::exists(root + "/assets.mce"));
+    CHECK(fs::exists(root + "/cooked/manifest.mce"));
+    CHECK(report_for(r, kSceneGuid)->status == AssetStatus::Cooked);
+}
+
+TEST_CASE("cook: paths cooks only the named subtree and what it depends on, and never the pack") {
+    const std::string root = make_project("cook_paths");
+    write_file(root + "/assets/textures/extra.png", make_gradient_png(2, 2));  // unregistered: not part of this run
+    CookOptions opt;
+    opt.paths.push_back(cook::String("materials"));  // a folder: the material and the texture it needs
+    opt.pack = true;
+    CookService svc;
+    const CookReport r = svc.cook(root.c_str(), opt);
+    INFO(diag_text(r));
+    CHECK(r.ok());  // extra.png is outside the paths, so its missing sidecar is not this run's error
+    CHECK(r.subset);
+    CHECK(r.cooked == 2);
+    CHECK(r.skipped == 3);
+    CHECK(report_for(r, kMatGuid)->status == AssetStatus::Cooked);
+    CHECK(report_for(r, kTexGuid)->status == AssetStatus::Cooked);  // a dependency of the material
+    CHECK(report_for(r, kWavGuid)->status == AssetStatus::Skipped);
+    CHECK(report_for(r, kSceneGuid)->status == AssetStatus::Skipped);
+    CHECK(!r.pack_written);
+    CHECK(!fs::exists(root + "/assets.mce"));
+    CHECK(diag_text(r).find("pack not rewritten") != std::string::npos);
+
+    // The rest is untouched: a later full cook cooks exactly what the subset left.
+    const CookReport full = svc.cook(root.c_str(), CookOptions{});
+    CHECK(report_for(full, kMatGuid)->status == AssetStatus::UpToDate);
+    CHECK(report_for(full, kTexGuid)->status == AssetStatus::UpToDate);
+    CHECK(report_for(full, kWavGuid)->status == AssetStatus::Cooked);
+    CHECK(report_for(full, kSceneGuid)->status == AssetStatus::Cooked);
+
+    // A subset after a full cook keeps the manifest whole: same manifest hash, skipped assets still listed.
+    CookOptions one;
+    one.paths.push_back(cook::String("assets/audio/jump.wav.mceasset"));  // the prefix and the sidecar spelling are accepted
+    const CookReport r2 = svc.cook(root.c_str(), one);
+    CHECK(r2.up_to_date == 1);
+    CHECK(r2.skipped == 4);
+    CHECK(r2.manifest_hash == full.manifest_hash);
+
+    CookOptions none;
+    none.paths.push_back(cook::String("nope/missing.png"));
+    const CookReport r3 = svc.cook(root.c_str(), none);
+    CHECK(!r3.ok());
+    CHECK(has_diag(r3, Errc::NotFound, "nope/missing.png"));
+}
+
+TEST_CASE("cook: an unknown component or field says the module is stale and how to refresh it") {
+    const std::string root = make_project("cook_stale_module");
+    std::string s = scene_text();
+    s.insert(s.find("\"CtTransform\": { \"position\": [1, 2, 3]"), "\"BrandNewThing\": { \"hp\": 3 },\n        ");
+    write_file(root + "/assets/scenes/level_01.mcscene", s);
+    CookService svc;
+    const CookReport r = svc.cook(root.c_str(), CookOptions{});
+    const std::string text = diag_text(r);
+    CHECK(!r.ok());
+    CHECK(text.find("unknown component type 'BrandNewThing'") != std::string::npos);
+    CHECK(text.find("module_build") != std::string::npos);
+    CHECK(text.find("restart the MCP server") != std::string::npos);
+
+    std::string t = scene_text();
+    t.insert(t.find("\"frame\": 4"), "\"stamina\": 9, ");
+    write_file(root + "/assets/scenes/level_01.mcscene", t);
+    const std::string field = diag_text(svc.cook(root.c_str(), CookOptions{}));
+    CHECK(field.find("unknown field 'stamina' on CtSprite") != std::string::npos);
+    CHECK(field.find("restart the MCP server") != std::string::npos);
+}
+
 TEST_CASE("cook: duplicate GUIDs are reported with both files") {
     const std::string root = make_project("cook_dup");
     write_file(root + "/assets/textures/copy.png", make_gradient_png(2, 2));
@@ -601,8 +764,8 @@ TEST_CASE("cook: missing and mistyped references name file:line:col") {
     CHECK(diag_text(r2).find("expected Texture") != std::string::npos);
 }
 
-TEST_CASE("cook: dependency cycles are reported once, naming the cycle") {
-    const std::string root = make_project("cook_cycle");
+TEST_CASE("cook: scenes may name each other in a loop (scene references are links, not dependencies)") {
+    const std::string root = make_project("cook_scene_links");
     const char* a = "b2b2b2b2-0000-4000-8000-00000000000a";
     const char* b = "b2b2b2b2-0000-4000-8000-00000000000b";
     auto level = [](const char* self, const char* next) {
@@ -614,12 +777,36 @@ TEST_CASE("cook: dependency cycles are reported once, naming the cycle") {
     CookService svc;
     const CookReport r = svc.cook(root.c_str(), CookOptions{});
     INFO(diag_text(r));
+    CHECK(r.ok());
+    CHECK(r.cooked == 7);
+    // Still checked: a link to a scene that is not there, or to something that is not a scene.
+    write_file(root + "/assets/scenes/b.mcscene", level(b, "b2b2b2b2-0000-4000-8000-0000000000ff"));
+    const CookReport r2 = svc.cook(root.c_str(), CookOptions{});
+    CHECK(!r2.ok());
+    CHECK(diag_text(r2).find("missing reference") != std::string::npos);
+    write_file(root + "/assets/scenes/b.mcscene", level(b, kTexGuid));
+    CHECK(diag_text(svc.cook(root.c_str(), CookOptions{})).find("expected Scene") != std::string::npos);
+}
+
+TEST_CASE("cook: dependency cycles are reported once, naming the cycle") {
+    // A prefab whose sequence spawns the prefab: each cook needs the other's output first.
+    const std::string root = make_project("cook_cycle");
+    const char* prefab = "b2b2b2b2-0000-4000-8000-00000000000c";
+    const char* seq = "b2b2b2b2-0000-4000-8000-00000000000d";
+    write_file(root + "/assets/spark.mcprefab", std::string("{ \"format\": \"mce-prefab\", \"version\": 1, \"guid\": \"") + prefab +
+                                                    "\", \"entities\": [ { \"components\": { \"CtCue\": { \"seq\": \"guid:" + seq +
+                                                    "\" } } } ] }");
+    write_file(root + "/assets/burst.mcseq", std::string("{ \"format\": \"mce-sequence\", \"version\": 1, \"guid\": \"") + seq +
+                                                 "\", \"steps\": [ { \"spawn\": \"guid:" + prefab + "\" } ] }");
+    CookService svc;
+    const CookReport r = svc.cook(root.c_str(), CookOptions{});
+    INFO(diag_text(r));
     CHECK(!r.ok());
     u32 cycles = 0;
     for (const auto& d : r.diags.all()) cycles += d.code == Errc::DependencyCycle;
     CHECK(cycles == 1);
-    CHECK(diag_text(r).find("scenes/a.mcscene") != std::string::npos);
-    CHECK(diag_text(r).find("scenes/b.mcscene") != std::string::npos);
+    CHECK(diag_text(r).find("spark.mcprefab") != std::string::npos);
+    CHECK(diag_text(r).find("burst.mcseq") != std::string::npos);
     CHECK(r.cooked == 5);  // the rest of the project is unaffected
 }
 
@@ -678,4 +865,251 @@ TEST_CASE("cook: importer setting validation") {
     CHECK(has_diag(r, Errc::ImportFailed, "audio/jump.wav"));
     CHECK(has_diag(r, Errc::ParseError, "textures/hero.png"));
     CHECK(report_for(r, kMatGuid)->status == AssetStatus::Blocked);  // depends on the failed texture
+}
+
+TEST_CASE("material uv_scale packs into two halves; unset means [1, 1]") {
+    MaterialChunk m{};
+    f32 uv[2];
+    m.uv_scale(uv);
+    CHECK(uv[0] == 1.0f);
+    CHECK(uv[1] == 1.0f);
+    CHECK(MaterialChunk::pack_uv_scale(1.0f, 1.0f) == 0u);
+    m.uv_scale_half = MaterialChunk::pack_uv_scale(3.3f, 120.0f);
+    m.uv_scale(uv);
+    CHECK(uv[0] == doctest::Approx(3.3f).epsilon(0.001));
+    CHECK(uv[1] == doctest::Approx(120.0f).epsilon(0.001));
+}
+
+TEST_CASE("material: a height map, height_scale and parallax_steps cook into MaterialExt (M-VISUAL3 2); bad keys fail") {
+    const std::string root = make_project("cook_material_height");
+    auto write = [&](const std::string& extra) {
+        write_file(root + "/assets/materials/hero.mcmat",
+                   std::string(R"({ "format": "mce-material", "version": 1, "guid": ")") + kMatGuid + R"(", )" + extra + " }");
+    };
+    write(std::string(R"("height_scale": 0.04, "parallax_steps": [6, 40], "textures": { "base_color": "guid:)") + kTexGuid +
+          R"(", "height": "guid:)" + kTexGuid + R"(" })");
+    CookService svc;
+    const CookReport r = svc.cook(root.c_str(), CookOptions{});
+    REQUIRE(r.ok());
+    AssetSystem as;
+    const std::string cooked = root + "/cooked";
+    const StringView roots[] = {StringView(cooked.c_str())};
+    REQUIRE(as.mount(Span<const StringView>(roots, 1)).has_value());
+    auto mh = as.load_sync<Material>(G(kMatGuid));
+    REQUIRE(mh);
+    const Span<const byte> payload = as.resolve(mh.value());
+    const MaterialExt e = MaterialExt::of_material(payload);
+    CHECK(e.parallax());
+    CHECK(e.height() == G(kTexGuid));
+    CHECK(e.height_scale == doctest::Approx(0.04f));
+    CHECK(e.parallax_steps == (6u | 40u << 16));
+    CHECK_FALSE(e.any());  // parallax is not a lobe
+    CHECK(MaterialChunk::read(payload).value()->texture(MaterialSlot::BaseColor) == G(kTexGuid));  // 'height' is not a chunk slot
+    as.release(AnyHandle(mh.value()));
+
+    const char* bad[] = {
+        R"("height_scale": 0.04)",                                                        // no height map to scale
+        R"("height_scale": 0.9, "textures": { "height": "guid:a1a1a1a1-0000-4000-8000-000000000001" })",  // out of range
+        R"("parallax_steps": [2, 40])", R"("parallax_steps": [40, 8])", R"("parallax_steps": 8)", R"("parallax_steps": [8, 65])",
+        R"("parallax_steps": [8.5, 32])", R"("height_scale": 0.04, "textures": { "height": null })",
+        R"("textures": { "height": "guid:a1a1a1a1-0000-4000-8000-000000000004" })",     // a material, not a texture
+    };
+    for (const char* extra : bad) {
+        write(extra);
+        const CookReport b = svc.cook(root.c_str(), CookOptions{});
+        CHECK_MESSAGE(!b.ok(), extra);
+        CHECK(report_for(b, kMatGuid)->status != AssetStatus::Cooked);
+    }
+
+    // A height map without a scale cooks and is off.
+    write(std::string(R"("textures": { "height": "guid:)") + kTexGuid + R"(" })");
+    REQUIRE(svc.cook(root.c_str(), CookOptions{}).ok());
+}
+
+TEST_CASE("material: a height map imported as sRGB warns, naming the texture; srgb false is silent (M-VISUAL3 2)") {
+    const std::string root = make_project("cook_material_height_srgb");
+    const char* linear_guid = "a1a1a1a1-0000-4000-8000-0000000000a5";
+    write_file(root + "/assets/textures/disp.png", make_gradient_png(5, 3));
+    write_file(root + "/assets/textures/disp.png.mceasset", sidecar(linear_guid, "texture", R"({ "srgb": false })"));
+    auto material = [&](const char* tex) {
+        write_file(root + "/assets/materials/hero.mcmat",
+                   std::string(R"({ "format": "mce-material", "version": 1, "guid": ")") + kMatGuid + R"(", "height_scale": 0.04, "textures": { "height": "guid:)" +
+                       tex + R"(" } })");
+    };
+    auto height_warnings = [](const CookReport& r) {
+        u32 n = 0;
+        for (const auto& d : r.diags.all())
+            n += d.severity == cook::Severity::Warning && std::string(d.message.c_str()).find("height map assets/textures/hero.png") != std::string::npos;
+        return n;
+    };
+    CookService svc;
+    material(kTexGuid);  // hero.png: no "srgb" setting, which defaults to true
+    const CookReport warned = svc.cook(root.c_str(), CookOptions{});
+    REQUIRE(warned.ok());
+    CHECK(height_warnings(warned) == 1);
+    material(linear_guid);
+    const CookReport quiet = svc.cook(root.c_str(), CookOptions{});
+    REQUIRE(quiet.ok());
+    CHECK(height_warnings(quiet) == 0);
+}
+
+TEST_CASE("material: translucency and wrap cook into the flags word; a plain material keeps them 0; bad ranges fail") {
+    const std::string root = make_project("cook_material_translucency");
+    const std::string head = std::string(R"({ "format": "mce-material", "version": 1, "guid": ")") + kMatGuid;
+    auto cooked_chunk = [&](MaterialChunk& out) {
+        CookService cs;
+        const CookReport rep = cs.cook(root.c_str(), CookOptions{});
+        REQUIRE(rep.ok());
+        AssetSystem as;
+        const std::string cooked = root + "/cooked";
+        const StringView roots[] = {StringView(cooked.c_str())};
+        REQUIRE(as.mount(Span<const StringView>(roots, 1)).has_value());
+        auto mh = as.load_sync<Material>(G(kMatGuid));
+        REQUIRE(mh);
+        const Span<const byte> payload = as.resolve(mh.value());
+        REQUIRE(MaterialChunk::read(payload));
+        out = *MaterialChunk::read(payload).value();
+        as.release(AnyHandle(mh.value()));
+    };
+    write_file(root + "/assets/materials/hero.mcmat", head + R"(", "double_sided": true, "translucency": 0.5, "wrap": 1 })");
+    MaterialChunk m{};
+    cooked_chunk(m);
+    CHECK(material_translucency(m) == doctest::Approx(0.5f).epsilon(0.005));
+    CHECK(material_wrap(m) == 1.0f);
+    CHECK((m.flags & MaterialFlags::DoubleSided) != 0u);
+
+    // Without the keys the flags word has no translucency or wrap bits: the chunk is what it was before 41c.
+    write_file(root + "/assets/materials/hero.mcmat", head + R"(", "double_sided": true })");
+    MaterialChunk plain{};
+    cooked_chunk(plain);
+    CHECK(translucency_bits(plain.flags) == 0u);
+    CHECK(plain.flags == MaterialFlags::DoubleSided);
+
+    // Out of range: a cook error naming the key.
+    CookService svc;
+    for (const char* body : {R"(", "translucency": 1.5 })", R"(", "wrap": -0.1 })"}) {
+        write_file(root + "/assets/materials/hero.mcmat", head + body);
+        const CookReport bad = svc.cook(root.c_str(), CookOptions{});
+        CHECK(!bad.ok());
+        CHECK(report_for(bad, kMatGuid)->status == AssetStatus::Failed);
+        CHECK(diag_text(bad).find("must be within [0, 1]") != std::string::npos);
+    }
+}
+
+TEST_CASE("material: retro_reflect cooks into flags bits 24..31 beside translucency; a plain material keeps 0; bad ranges fail") {
+    const std::string root = make_project("cook_material_retro");
+    const std::string head = std::string(R"({ "format": "mce-material", "version": 1, "guid": ")") + kMatGuid;
+    auto cooked_chunk = [&](MaterialChunk& out) {
+        CookService cs;
+        const CookReport rep = cs.cook(root.c_str(), CookOptions{});
+        REQUIRE(rep.ok());
+        AssetSystem as;
+        const std::string cooked = root + "/cooked";
+        const StringView roots[] = {StringView(cooked.c_str())};
+        REQUIRE(as.mount(Span<const StringView>(roots, 1)).has_value());
+        auto mh = as.load_sync<Material>(G(kMatGuid));
+        REQUIRE(mh);
+        const Span<const byte> payload = as.resolve(mh.value());
+        REQUIRE(MaterialChunk::read(payload));
+        out = *MaterialChunk::read(payload).value();
+        as.release(AnyHandle(mh.value()));
+    };
+    write_file(root + "/assets/materials/hero.mcmat", head + R"(", "alpha_mode": "mask", "translucency": 0.5, "retro_reflect": 0.8 })");
+    MaterialChunk m{};
+    cooked_chunk(m);
+    CHECK(material_retro(m) == doctest::Approx(0.8f).epsilon(0.005));
+    CHECK(material_translucency(m) == doctest::Approx(0.5f).epsilon(0.005));
+    CHECK((m.flags & MaterialFlags::AlphaMask) != 0u);
+
+    // Without the key bits 24..31 stay zero: the chunk is what it was before M-HEADLIGHT.
+    write_file(root + "/assets/materials/hero.mcmat", head + R"(", "alpha_mode": "mask" })");
+    MaterialChunk plain{};
+    cooked_chunk(plain);
+    CHECK(material_retro(plain) == 0.0f);
+    CHECK((plain.flags & MaterialFlags::RetroMask) == 0u);
+
+    CookService svc;
+    for (const char* body : {R"(", "retro_reflect": 1.5 })", R"(", "retro_reflect": -0.1 })"}) {
+        write_file(root + "/assets/materials/hero.mcmat", head + body);
+        const CookReport bad = svc.cook(root.c_str(), CookOptions{});
+        CHECK(!bad.ok());
+        CHECK(diag_text(bad).find("must be within [0, 1]") != std::string::npos);
+    }
+}
+
+TEST_CASE("material: interior_cells cooks into flags bits 6..7 (M-VISUAL4 5); a plain material keeps 0; other values fail") {
+    const std::string root = make_project("cook_material_interior");
+    const std::string head = std::string(R"({ "format": "mce-material", "version": 1, "guid": ")") + kMatGuid;
+    auto cooked_chunk = [&](MaterialChunk& out) {
+        CookService cs;
+        const CookReport rep = cs.cook(root.c_str(), CookOptions{});
+        REQUIRE(rep.ok());
+        AssetSystem as;
+        const std::string cooked = root + "/cooked";
+        const StringView roots[] = {StringView(cooked.c_str())};
+        REQUIRE(as.mount(Span<const StringView>(roots, 1)).has_value());
+        auto mh = as.load_sync<Material>(G(kMatGuid));
+        REQUIRE(mh);
+        const Span<const byte> payload = as.resolve(mh.value());
+        out = *MaterialChunk::read(payload).value();
+        as.release(AnyHandle(mh.value()));
+    };
+    write_file(root + "/assets/materials/hero.mcmat", head + R"(", "double_sided": true, "retro_reflect": 1, "interior_cells": 4 })");
+    MaterialChunk m{};
+    cooked_chunk(m);
+    CHECK(material_interior_cells(m) == 4);
+    CHECK(material_retro(m) == 1.0f);
+    CHECK((m.flags & MaterialFlags::DoubleSided) != 0u);
+    write_file(root + "/assets/materials/hero.mcmat", head + R"(" })");
+    MaterialChunk plain{};
+    cooked_chunk(plain);
+    CHECK((plain.flags & MaterialInterior::Mask) == 0u);
+    CookService svc;
+    for (const char* body : {R"(", "interior_cells": 3 })", R"(", "interior_cells": -1 })", R"(", "interior_cells": 2.5 })"}) {
+        write_file(root + "/assets/materials/hero.mcmat", head + body);
+        const CookReport bad = svc.cook(root.c_str(), CookOptions{});
+        CHECK(!bad.ok());
+        CHECK(diag_text(bad).find("'interior_cells' must be 0 (off), 1, 2 or 4") != std::string::npos);
+    }
+}
+
+TEST_CASE("material: the M-VISUAL2 4 lobes cook after the base block; a plain material has none; bad ranges fail") {
+    const std::string root = make_project("cook_material_ext");
+    write_file(root + "/assets/materials/hero.mcmat",
+               std::string(R"({ "format": "mce-material", "version": 1, "guid": ")") + kMatGuid +
+                   R"(", "roughness": 0.6, "clearcoat": 1, "clearcoat_roughness": 0.1, "sheen_color": [0.8, 0.7, 0.9],
+  "sheen_roughness": 0.5, "anisotropy": -0.5, "anisotropy_rotation": 1.25, "transmission": 0.75, "ior": 1.33 })");
+    CookService svc;
+    const CookReport r = svc.cook(root.c_str(), CookOptions{});
+    REQUIRE(r.ok());
+    AssetSystem as;
+    const std::string cooked = root + "/cooked";
+    const StringView roots[] = {StringView(cooked.c_str())};
+    REQUIRE(as.mount(Span<const StringView>(roots, 1)).has_value());
+    auto mh = as.load_sync<Material>(G(kMatGuid));
+    REQUIRE(mh);
+    const Span<const byte> payload = as.resolve(mh.value());
+    REQUIRE(MaterialChunk::read(payload));
+    CHECK(MaterialChunk::read(payload).value()->roughness == doctest::Approx(0.6f));
+    const MaterialExt e = MaterialExt::of_material(payload);
+    CHECK(e.any());
+    CHECK(e.clearcoat == 1.0f);
+    CHECK(e.clearcoat_roughness == doctest::Approx(0.1f));
+    CHECK(e.sheen_color[2] == doctest::Approx(0.9f));
+    CHECK(e.sheen_roughness == doctest::Approx(0.5f));
+    CHECK(e.anisotropy == doctest::Approx(-0.5f));
+    CHECK(e.anisotropy_rotation == doctest::Approx(1.25f));
+    CHECK(e.transmission == doctest::Approx(0.75f));
+    CHECK(e.ior == doctest::Approx(1.33f));
+    as.release(AnyHandle(mh.value()));
+
+    // The plain block alone: no extension follows, and it reads as all zero.
+    MaterialChunk plain{};
+    CHECK_FALSE(MaterialExt::of_material(as_bytes_of(plain)).any());
+
+    write_file(root + "/assets/materials/hero.mcmat", std::string(R"({ "format": "mce-material", "version": 1, "guid": ")") + kMatGuid +
+                                                          R"(", "clearcoat": 2, "ior": 0.5 })");
+    const CookReport bad = svc.cook(root.c_str(), CookOptions{});
+    CHECK(!bad.ok());
+    CHECK(report_for(bad, kMatGuid)->status == AssetStatus::Failed);
 }

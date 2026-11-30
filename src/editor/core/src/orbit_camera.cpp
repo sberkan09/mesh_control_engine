@@ -4,7 +4,10 @@
 
 #include "mce/ecs/transform.h"
 #include "mce/editor/viewport2d.h"
+#include "mce/asset/asset_system.h"
+#include "mce/hash.h"
 #include "mce/kit/kit3d.h"
+#include "mce/kit/nav3d.h"
 #include "mce/physics/components.h"
 
 namespace mce::editor {
@@ -57,6 +60,7 @@ bool collider_footprint(const EditorScene& scene, EntityId id, Footprint& out) {
 struct Box3D {
     vec3 center, half;
     quat rotation;
+    u8 layer = 0;  // the collider's layer: 15 is the camera-only layer
 };
 
 bool box_collider_3d(const EditorScene& scene, EntityId id, Box3D& out) {
@@ -66,6 +70,7 @@ bool box_collider_3d(const EditorScene& scene, EntityId id, Box3D& out) {
     out.half = {std::fabs(c->half.x * t.scale.x), std::fabs(c->half.y * t.scale.y), std::fabs(c->half.z * t.scale.z)};
     out.rotation = normalize(t.rotation * quat_from_axis_angle({1.0f, 0.0f, 0.0f}, radians(c->pitch_deg)));
     out.center = t.position + rotate(t.rotation, {c->offset.x * t.scale.x, c->offset.y * t.scale.y, c->offset.z * t.scale.z});
+    out.layer = static_cast<u8>(c->layer & 15u);
     return out.half.x > 0.0f && out.half.y > 0.0f && out.half.z > 0.0f;
 }
 
@@ -126,7 +131,16 @@ vec3 OrbitCamera::back() const { return -rotate(orbit_orientation(yaw, pitch), {
 render::Camera3D OrbitCamera::camera() const { return render::orbit_camera(target, yaw, pitch, effective, fov_y); }
 
 bool OrbitCamera::resolve(const physics::World3D& world) {
-    const auto hit = world.camera_sweep(target, target + back() * distance, probe_radius);
+    const vec3 goal = target + back() * distance;
+    auto hit = world.camera_sweep(target, goal, probe_radius);
+    if (hit && hit->t <= 1e-4f) {
+        // The pivot starts inside a collider. A camera-only one (a tree crown framed from its centre) must not glue the
+        // camera to the pivot: sweep again without that layer; a wall or building box the pivot is inside still stops
+        // it at the old minimum.
+        physics::QueryFilter3D filter;
+        filter.include_dynamic = false;
+        hit = world.shape_cast(probe_radius, target, goal, filter);
+    }
     effective = hit ? max(0.05f, length(hit->position - target)) : distance;
     return hit.has_value();
 }
@@ -165,6 +179,8 @@ void OrbitColliders::sync(const EditorScene& scene, f32 depth) {
         d.shape = physics::Shape3D::box(b.half);
         d.position = b.center;
         d.rotation = b.rotation;
+        d.layer = b.layer;
+        if (b.layer == physics::kCameraLayer) d.mask = 0;  // the camera-only layer collides with nothing
         if (!world_.create_body(Entity{e.id, 1}, d)) continue;
         ++bodies_;
         const f32 r = length(b.half);
@@ -227,6 +243,57 @@ void orbit_wireframe(const EditorScene& scene, f32 depth, Array<Segment3D>& out,
     out.push_back({{0, 0, 0}, {0, 0, 1}, Color{0.3f, 0.5f, 1.0f, 1}});
 }
 
+void NavMeshPreview::sync(const EditorScene& scene, asset::AssetSystem* assets) {
+    const kit::NavMeshSurface3D* surface = nullptr;
+    for (const DocEntity& e : scene.doc().entities()) {
+        surface = scene.get<kit::NavMeshSurface3D>(e.id);
+        if (surface) break;
+    }
+    show_ = surface && surface->show;
+    const asset::Guid guid = surface ? surface->baked.guid : asset::Guid{};
+    if (guid.is_null() || !assets) {
+        if (mesh_.loaded()) mesh_.clear();
+        guid_ = {};
+        hash_ = 0;
+        tris_.clear();
+        areas_.clear();
+        links_.clear();
+        return;
+    }
+    Result<asset::AssetHandle<asset::NavMesh>> h = assets->load_sync<asset::NavMesh>(guid);
+    if (!h) return;
+    const Span<const byte> blob = assets->resolve(h.value());
+    const u64 hash = fnv1a64(blob.data(), blob.size());
+    if (guid != guid_ || hash != hash_) {
+        guid_ = guid;
+        hash_ = hash;
+        tris_.clear();
+        areas_.clear();
+        links_.clear();
+        if (mesh_.load(blob, 1)) mesh_.debug_triangles(tris_, areas_, 0.03f, &links_);
+    }
+    assets->release(asset::AnyHandle(h.value()));
+}
+
+void NavMeshPreview::segments(Array<Segment3D>& out) const {
+    if (!show_) return;
+    const Color ground{0.2f, 0.85f, 0.55f, 0.55f}, other{0.95f, 0.75f, 0.2f, 0.7f}, link{0.95f, 0.35f, 0.9f, 1.0f};
+    usize budget = kMaxSegments;
+    for (usize t = 0; t < areas_.size() && budget >= 3; ++t, budget -= 3) {
+        const Color c = areas_[t] == physics::kNavAreaGround ? ground : other;
+        const vec3* v = &tris_[t * 3];
+        out.push_back({v[0], v[1], c});
+        out.push_back({v[1], v[2], c});
+        out.push_back({v[2], v[0], c});
+    }
+    for (usize i = 0; i + 1 < links_.size(); i += 2) {
+        const vec3 a = links_[i], b = links_[i + 1];
+        const vec3 mid = (a + b) * 0.5f + vec3{0.0f, 0.5f, 0.0f};  // an arc of two segments
+        out.push_back({a, mid, link});
+        out.push_back({mid, b, link});
+    }
+}
+
 bool project_segment(const render::View3D& view, const Segment3D& seg, vec2& a_px, vec2& b_px) {
     vec4 a = view.view_proj * vec4{seg.a.x, seg.a.y, seg.a.z, 1.0f};
     vec4 b = view.view_proj * vec4{seg.b.x, seg.b.y, seg.b.z, 1.0f};
@@ -241,6 +308,14 @@ bool project_segment(const render::View3D& view, const Segment3D& seg, vec2& a_p
     a_px = {(a.x / a.w * 0.5f + 0.5f) * w, (0.5f - a.y / a.w * 0.5f) * h};
     b_px = {(b.x / b.w * 0.5f + 0.5f) * w, (0.5f - b.y / b.w * 0.5f) * h};
     return true;
+}
+
+void pixel_ray(const render::Camera3D& cam, rhi::Extent2D viewport, vec2 px, vec3& origin, vec3& dir) {
+    const f32 w = max(1.0f, static_cast<f32>(viewport.width)), h = max(1.0f, static_cast<f32>(viewport.height));
+    const f32 t = std::tan(0.5f * cam.fov_y);
+    const vec3 local{(px.x / w * 2.0f - 1.0f) * t * (w / h), (1.0f - px.y / h * 2.0f) * t, -1.0f};
+    origin = cam.position;
+    dir = normalize(rotate(cam.orientation, local));
 }
 
 }  // namespace mce::editor

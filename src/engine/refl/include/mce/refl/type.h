@@ -35,6 +35,8 @@ enum : u32 {
     Transient = 1u << 1,    // never serialized into scenes (rebuilt at load)
     Save = 1u << 2,         // included in save games (ecs-gameplay §2.13 [Save] marker)
     EditorRange = 1u << 3,  // editor_min/editor_max are meaningful (set by refl::Range)
+    Replicated = 1u << 4,   // sent from the server to clients by mce_net's snapshots (M-NET2 step 7)
+    WorldPoint = 1u << 5,   // a Vec3 holding a world-space point: moved by a floating-origin rebase (M-OPENWORLD A2)
 };
 }
 
@@ -67,6 +69,7 @@ namespace TypeFlags {
 enum : u32 {
     None = 0,
     Component = 1u << 0,  // declared with MCE_COMPONENT (ECS-registrable)
+    Event = 1u << 1,      // declared with MCE_EVENT (an EventQueue<T> payload scripts read and push)
 };
 }
 
@@ -85,6 +88,7 @@ struct TypeRecord {
 
     const FieldRecord* find_field(StringId field_name) const;
     constexpr bool is_component() const { return (flags & TypeFlags::Component) != 0; }
+    constexpr bool is_event() const { return (flags & TypeFlags::Event) != 0; }
 };
 
 struct EnumValue {

@@ -38,12 +38,19 @@ enum class TextureFormat : u16 {
     BC1_UNorm, BC3_UNorm, BC5_UNorm, BC7_UNorm, BC7_SRGB,  // cooked formats (FR-AST-050)
     D32_Float, D24_UNorm_S8, D16_UNorm,
     ASTC_4x4_UNorm, ASTC_4x4_SRGB,  // cooked for phones (M-MOBILE step 8); 16-byte 4x4 blocks
+    BC4_UNorm, BC1_SRGB,            // M-CONTENT 1b; appended so the values above stay put
 };
 
 bool is_depth_format(TextureFormat f);
 bool is_compressed_format(TextureFormat f);
 // Bytes per pixel of uncompressed formats (0 for block-compressed ones).
 u32 bytes_per_pixel(TextureFormat f);
+// Bytes of one 4x4 block of a block-compressed format: 8 (BC1, BC4), 16 (BC3, BC5, BC7, ASTC 4x4); 0 for
+// uncompressed formats.
+u32 block_bytes(TextureFormat f);
+// Bytes of one layer of a w x h level, tightly packed: block rows for compressed formats (partial blocks round
+// up), w * h * bytes_per_pixel otherwise.
+usize level_bytes(TextureFormat f, u32 w, u32 h);
 
 // Vertex attribute formats. The architecture sketch reuses TextureFormat for attributes; a separate
 // enum keeps float2/float3 (which have no texture format) expressible.
@@ -252,6 +259,10 @@ inline constexpr u32 kEmissive = 13;   // 3D emissive map (the spare slot of the
 inline constexpr u32 kIblEnv = 12;     // 3D image-based lighting: GGX pre-filtered sky (2D array, M-VISUAL 2)
 inline constexpr u32 kIblBrdfLut = 14; // 3D image-based lighting: split-sum BRDF LUT
 inline constexpr u32 kIblSh = 15;      // 3D image-based lighting: SH9 irradiance (9×1)
+inline constexpr u32 kSsr = 3;         // 3D screen-space reflections (M-VISUAL2 1): rgb last frame's light at the hit, a confidence
+inline constexpr u32 kAo = 11;         // 3D screen-space ambient occlusion (M-VISUAL 3); shares the slot with the font
+inline constexpr u32 kGiVolume = 5;    // 3D irradiance volume (M-VISUAL 6): 4 texels per probe
+inline constexpr u32 kVolumetrics = 4; // 3D volumetric fog (M-VISUAL 7): the integrated froxel atlas
 // std430 storage bindings (their own namespace in GL, independent of the sampler units above).
 inline constexpr u32 kClusters = 4;     // Forward+ per-cluster {offset, count}
 inline constexpr u32 kLightPool = 5;    // point lights
@@ -260,6 +271,15 @@ inline constexpr u32 kJointPalette = 7; // skinned meshes' joint matrices (verte
 inline constexpr u32 kClusterCull = 8;    // GPU light assignment input: culled view-space lights (compute)
 inline constexpr u32 kClusterBounds = 9;  // GPU light assignment input: tile extents + slice edges (compute)
 inline constexpr u32 kClusterCounter = 10; // GPU light assignment: index-list bump counter + drops (compute)
+inline constexpr u32 kLocalShadows = 11;   // 3D local-light shadow records (M-VISUAL 4)
+inline constexpr u32 kExposure = 12;       // 3D auto exposure: histogram + adapted exposure (M-VISUAL 8)
+inline constexpr u32 kInstances = 13;      // 3D instance batches' world matrices (M-VISUAL 9, vertex stage + culling)
+inline constexpr u32 kInstanceVisible = 14; // ... their visible lists, written by the culling
+inline constexpr u32 kInstanceArgs = 15;   // ... their indirect commands (culling compute only)
+inline constexpr u32 kDecals = 15;         // 3D decal records (kMeshFS, M-VISUAL 9)
+inline constexpr u32 kParticles = 13;      // 3D GPU particles (simulation compute, sprite vertex stage)
+inline constexpr u32 kLightCookies = 2;    // 3D light cookie records (kMeshFS, M-LIGHTCOOKIE 40a; free: no shader binds storage 0..3)
+inline constexpr u32 kDecalTexture0 = 0;   // 3D decal textures: samplers 0..2 (kMeshFS)
 inline constexpr u32 kUniformBanks = 4;  // FrameU, PassU, MaterialU, ObjectU
 }  // namespace bank
 

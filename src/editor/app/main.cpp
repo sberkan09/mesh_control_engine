@@ -14,6 +14,9 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <string>
+#include <system_error>
 
 #include "mce/core.h"
 #include "mce/editor/editor_shell.h"
@@ -31,6 +34,11 @@ MCE_CVAR(cv_frames, "frames", 0, "Quit after N frames (0 = run until the window 
 MCE_CVAR(cv_capture, "capture", "", "Write the last frame (with -frames) to this .ppm path", CVarFlags::None);
 MCE_CVAR(cv_selftest, "selftest", false, "With -frames: verify the viewport and shell pixels on the last frame",
          CVarFlags::None);
+MCE_CVAR(
+    cv_panel_shots, "editor.panel_shots", "",
+    "Bring every panel's tab to the front in turn and write <dir>/<panel>.ppm for each; quits when done (exit 3 on a "
+    "blank shot or a GL validation error); -frames and -selftest are not needed",
+    CVarFlags::None);
 MCE_CVAR(cv_project, "project", "", "Project folder to open (holds assets/)", CVarFlags::None);
 MCE_CVAR(cv_module, "module", "",
          "Game module to load (lib<game>.so / .dll): its components in the inspector and the cook, its install() in play",
@@ -38,6 +46,10 @@ MCE_CVAR(cv_module, "module", "",
 MCE_CVAR(cv_scene, "scene", "", "Scene to open, relative to assets/ (default: the first scene)", CVarFlags::None);
 MCE_CVAR(cv_select, "editor.select", "", "Select the entity with this name after opening the scene", CVarFlags::None);
 MCE_CVAR(cv_play, "editor.play", false, "Enter play-in-editor after opening the scene (the -selftest checks it)",
+         CVarFlags::None);
+MCE_CVAR(cv_open, "editor.open", "", "Open this asset (relative to assets/) in its panel: a .mcui, .mctimeline, .mcanim or .mcbt",
+         CVarFlags::None);
+MCE_CVAR(cv_perf_capture, "editor.perf_capture", "", "Open this .mcperf capture in the Profiler's Capture tab at startup",
          CVarFlags::None);
 MCE_CVAR(cv_focus, "editor.panel", "", "Bring this panel's tab to the front at startup (e.g. Profiler)", CVarFlags::None);
 MCE_CVAR(cv_ini, "editor.ini", "mce_editor.ini", "Dock layout file (empty = no persistence)", CVarFlags::RequiresRestart);
@@ -66,8 +78,19 @@ public:
             if (!scene.empty() && !shell_.open_scene(scene)) return Error(Errc::ParseError, "mce_editor", scene);
             for (const editor::DocEntity& e : shell_.scene().doc().entities())
                 if (!cv_select.get_string().empty() && e.name.view() == cv_select.get_string()) shell_.scene().selection().set(e.id);
+            if (!cv_open.get_string().empty()) {
+                const editor::ProjectAsset* a = nullptr;
+                for (const editor::ProjectAsset& p : shell_.session().project().assets())
+                    if (p.path.view() == cv_open.get_string()) a = &p;
+                if (!a) return Error(Errc::FileNotFound, "mce_editor", cv_open.get_string());
+                if (a->type == asset::ChunkType::UiDocument) shell_.open_ui_document(a->guid);
+                if (a->type == asset::ChunkType::Timeline) shell_.open_timeline(a->guid);
+                if (a->type == asset::ChunkType::AnimGraph) shell_.open_anim_graph(a->guid);
+                if (a->type == asset::ChunkType::BehaviorTree) shell_.open_bt(a->guid);
+            }
             if (cv_play.get_bool() && !shell_.play_in_editor()) return Error(Errc::InvalidArgument, "mce_editor", "play");
         }
+        if (!cv_perf_capture.get_string().empty()) shell_.open_perf_capture(cv_perf_capture.get_string());
         focus_.append(cv_focus.get_string());  // last: opening a project focuses the Cook panel
         if (!focus_.empty()) shell_.focus_panel(focus_.c_str());
         return ok();
@@ -78,14 +101,27 @@ public:
     void on_render(const app::RenderContext& rc) override {
         device_.begin_frame(rc.frame_index);
         shell_.build_ui(rc.frame_dt);
-        rhi::CommandBuffer cmd(mem::frame());
+        // Heap stream that keeps its capacity: grown in the frame arena, every doubling left the old block behind
+        // (the player's city frame overflowed 16 MiB that way).
+        rhi::CommandBuffer& cmd = frame_cmd_;
+        cmd.reset();
         shell_.record(cmd, rc.alpha);
         const f64 t0 = platform::now_seconds();
         device_.submit(cmd);
         shell_.end_frame_perf((platform::now_seconds() - t0) * 1000.0);
 
-        const bool last = cv_frames.get_int() > 0 && rc.frame_index + 1 >= static_cast<u64>(cv_frames.get_int());
-        if (last) {
+        const bool shots = !cv_panel_shots.get_string().empty();
+        if (shots) panel_shots(rc.frame_index);
+        const bool last = shots
+                              ? shots_done_
+                              : cv_frames.get_int() > 0 && rc.frame_index + 1 >= static_cast<u64>(cv_frames.get_int());
+        if (last && shots) {
+            if (device_.validation_error_count() != 0) {
+                MCE_LOG_ERROR("panel shots: {} GL validation errors", device_.validation_error_count());
+                shots_ok_ = false;
+            }
+            if (!shots_ok_) exit_code_ = 3;
+        } else if (last) {
             if (!cv_capture.get_string().empty()) capture(cv_capture.get_string().data());
             if (cv_selftest.get_bool() && !(shell_.playing() ? play_selftest() : shell_.scene_mode() ? scene_selftest() : selftest()))
                 exit_code_ = 3;
@@ -120,15 +156,68 @@ private:
         const rhi::Extent2D size = device_.backbuffer_size();
         Array<u8> px;
         if (!read({}, size, px)) return;
+        write_ppm(path, size, px);
+    }
+
+    static bool write_ppm(const char* path, rhi::Extent2D size, const Array<u8>& px) {
         std::FILE* f = std::fopen(path, "wb");
         if (!f) {
             MCE_LOG_ERROR("mce_editor: cannot write '{}'", path);
-            return;
+            return false;
         }
         std::fprintf(f, "P6\n%u %u\n255\n", size.width, size.height);
         for (usize i = 0; i < px.size(); i += 4) std::fwrite(&px[i], 1, 3, f);
         std::fclose(f);
         MCE_LOG_INFO("mce_editor: wrote {}", path);
+        return true;
+    }
+
+    // -editor.panel_shots: kShotFrames frames per panel. Frame 0 of a slot asks for the panel's tab, the last frame
+    // of the slot reads the backbuffer back. A shot with fewer than 8 distinct colours is the clear colour with no
+    // dock chrome on it: the shell did not draw.
+    void panel_shots(u64 frame) {
+        constexpr u64 kShotFrames = 6;
+        const u64 slot = frame / kShotFrames;
+        const u64 phase = frame % kShotFrames;
+        if (frame == 0) {
+            std::error_code ec;
+            std::filesystem::create_directories(std::filesystem::path(std::string(cv_panel_shots.get_string())), ec);
+        }
+        editor::IEditorPanel* panel = shell_.panel_at(static_cast<usize>(slot));
+        if (!panel) {
+            shots_done_ = true;
+            return;
+        }
+        if (phase == 0) shell_.focus_panel(panel->name());
+        if (phase != kShotFrames - 1) return;
+        FixedString<512> path;
+        path.append(cv_panel_shots.get_string());
+        path.append("/");
+        for (const char* c = panel->name(); *c; ++c) {
+            const char ch = *c == ' ' ? '_' : *c;
+            path.append(StringView(&ch, 1));
+        }
+        path.append(".ppm");
+        const rhi::Extent2D size = device_.backbuffer_size();
+        Array<u8> px;
+        if (!read({}, size, px)) {
+            MCE_LOG_ERROR("panel shots: read-back failed for '{}'", panel->name());
+            shots_ok_ = false;
+            return;
+        }
+        u32 distinct = 0;
+        u32 seen[16] = {};
+        for (usize i = 0; i + 3 < px.size() && distinct < 8; i += 4 * 5) {
+            const u32 c = px[i] | (u32(px[i + 1]) << 8) | (u32(px[i + 2]) << 16);
+            bool found = false;
+            for (u32 k = 0; k < distinct; ++k) found |= seen[k] == c;
+            if (!found) seen[distinct++] = c;
+        }
+        if (distinct < 8) {
+            MCE_LOG_ERROR("panel shots: '{}' is blank ({} colours)", panel->name(), distinct);
+            shots_ok_ = false;
+        }
+        if (!write_ppm(path.c_str(), size, px)) shots_ok_ = false;
     }
 
     // The viewport target must hold the stub world's triangle (all three vertex colors dominate
@@ -238,9 +327,12 @@ private:
 
     platform::Window& window_;
     rhi::RenderDevice& device_;
+    rhi::CommandBuffer frame_cmd_{mem::heap()};
     editor::EditorShell shell_;
     FixedString<64> focus_;
     int exit_code_ = 0;
+    bool shots_done_ = false;
+    bool shots_ok_ = true;
 };
 
 int fail(const char* what, const Error& e) {
@@ -264,7 +356,7 @@ int main(int argc, char** argv) {
     if (console::help_requested()) {
         console::print_help("mce_editor",
                             "usage: mce_editor [-project <dir> [-module <game module>] [-scene <path under assets/>]]\n"
-                            "                  [-editor.play 1] [-frames N [-capture <file.ppm>] [-selftest]] [-editor.ini <file>] [-help]\n"
+                            "                  [-editor.play 1] [-editor.open <asset>] [-frames N [-capture <file.ppm>] [-selftest]] [-editor.ini <file>] [-help]\n"
                             "  The docking editor. Without -project the viewport shows the stub world.");
         log::shutdown();
         return 0;

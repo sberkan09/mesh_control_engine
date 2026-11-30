@@ -36,6 +36,7 @@ void SpriteSets::update(SpriteSetId id, const SpriteSetDesc& desc) {
     s.pixels_per_meter = desc.pixels_per_meter > 0.0f ? desc.pixels_per_meter : 48.0f;
     s.filter = desc.filter;
     s.coverage = desc.coverage;
+    s.sdf = desc.coverage && desc.sdf;
     s.lit = desc.lit;
     s.normal_key = desc.normal_key;
 }
@@ -69,7 +70,8 @@ ResultV bake_tilemap(const TilemapDesc& d, const SpriteSets& sets, TilemapBake& 
     out.blend = d.blend;
 
     const u32 color = pack_color_srgb(d.tint);
-    const u32 flags = (sets.coverage(d.set) ? vertex_flags::kCoverage : 0u) | (sets.lit(d.set) ? vertex_flags::kLit : 0u);
+    const u32 flags = (sets.coverage(d.set) ? vertex_flags::kCoverage : 0u) | (sets.sdf(d.set) ? vertex_flags::kSdf : 0u) |
+                      (sets.lit(d.set) ? vertex_flags::kLit : 0u);
     const u32 regions = sets.region_count(d.set);
     const u32 cx_count = (d.width + kTileChunkSize - 1) / kTileChunkSize;
     const u32 cy_count = (d.height + kTileChunkSize - 1) / kTileChunkSize;
@@ -184,7 +186,8 @@ void SpriteBatch::expand_sprite(const SpriteInstance& s, SpriteVertex out[4]) co
     }
     const u32 color = pack_color_srgb(s.tint);
     const bool lit = sets_.lit(s.set);
-    const u32 flags = (sets_.coverage(s.set) ? vertex_flags::kCoverage : 0u) | (lit ? vertex_flags::kLit : 0u);
+    const u32 flags = (sets_.coverage(s.set) ? vertex_flags::kCoverage : 0u) | (sets_.sdf(s.set) ? vertex_flags::kSdf : 0u) |
+                      (lit ? vertex_flags::kLit : 0u);
     const u32 packed = pack_layer_flags(r.layer, flags, lit ? pack_orientation(s.rotation, s.flip_x, s.flip_y) : 0u);
     const vec2 p0 = place(x0, y0), p1 = place(x1, y0), p2 = place(x1, y1), p3 = place(x0, y1);
     out[0] = {p0.x, p0.y, ul, vb, color, packed};
@@ -215,6 +218,34 @@ void SpriteBatch::add(const SpriteInstance& s) {
     RawQuad q;
     for (u32 i = 0; i < 4; ++i) q.v[i] = v[i];
     push_item(sort_key_2d(pass_, s.sort_layer, material(s.blend, s.set), s.sort_order), ItemKind::Quad,
+              static_cast<u32>(quads_.size()));
+    quads_.push_back(q);
+}
+
+void SpriteBatch::add_triangle(const SpriteTriangle& t) {
+    ++stats_.submitted;
+    if (!sets_.valid(t.set)) {
+        ++stats_.culled;
+        return;
+    }
+    const SpriteRegion& r = sets_.region(t.set, t.region);
+    const bool lit = sets_.lit(t.set);
+    const u32 flags = (sets_.coverage(t.set) ? vertex_flags::kCoverage : 0u) | (sets_.sdf(t.set) ? vertex_flags::kSdf : 0u) |
+                      (lit ? vertex_flags::kLit : 0u);
+    const u32 packed = pack_layer_flags(r.layer, flags, lit ? pack_orientation(t.rotation, t.flip_x, t.flip_y) : 0u);
+    RawQuad q;
+    for (u32 i = 0; i < 3; ++i) {
+        const SpriteTriangle::Vertex& v = t.v[i];
+        q.v[i] = {v.position.x, v.position.y, r.u0 + (r.u1 - r.u0) * v.uv.x, r.v0 + (r.v1 - r.v0) * v.uv.y,
+                  pack_color_srgb(v.tint), packed};
+    }
+    q.v[3] = q.v[2];  // degenerate: the quad's second triangle (2, 3, 0) has no area
+    if (!visible(q.v)) {
+        ++stats_.culled;
+        return;
+    }
+    ++stats_.triangles;
+    push_item(sort_key_2d(pass_, t.sort_layer, material(t.blend, t.set), t.sort_order), ItemKind::Quad,
               static_cast<u32>(quads_.size()));
     quads_.push_back(q);
 }
@@ -276,31 +307,45 @@ void SpriteBatch::add_rect(const RectQuad& q) {
 void SpriteBatch::add_text(const Font& font, const TextLayout& layout, const TextPlacement& p) {
     if (!sets_.valid(font.set)) return;
     const u64 key = sort_key_2d(pass_, p.sort_layer, material(p.blend, font.set), p.sort_order);
-    const u32 color = pack_color_srgb(p.tint);
-    const u32 packed = pack_layer_flags(0, sets_.coverage(font.set) ? vertex_flags::kCoverage : 0u);
+    const u32 packed = pack_layer_flags(
+        0, (sets_.coverage(font.set) ? vertex_flags::kCoverage : 0u) | (sets_.sdf(font.set) ? vertex_flags::kSdf : 0u));
     const f32 sy = p.y_down ? p.units_per_pixel : -p.units_per_pixel;
-    for (const GlyphQuad& g : layout.quads) {
-        ++stats_.submitted;
-        f32 x0 = p.origin.x + g.x0 * p.units_per_pixel, x1 = p.origin.x + g.x1 * p.units_per_pixel;
-        f32 yt = p.origin.y + g.y0 * sy, yb = p.origin.y + g.y1 * sy;
-        f32 u0 = g.u0, u1 = g.u1, v0 = g.v0, v1 = g.v1;
-        if (p.clip && (!clip_span(x0, x1, u0, u1, p.clip->min.x, p.clip->max.x) ||
-                       !clip_span(yt, yb, v0, v1, p.clip->min.y, p.clip->max.y))) {
-            ++stats_.culled;
-            continue;
+    // One copy of the glyphs, moved by (dx, dy) layout pixels (+y down).
+    auto emit = [&](f32 dx, f32 dy, const math::Color& tint) {
+        const u32 color = pack_color_srgb(tint);
+        const f32 ox = p.origin.x + dx * p.units_per_pixel, oy = p.origin.y + dy * sy;
+        for (const GlyphQuad& g : layout.quads) {
+            ++stats_.submitted;
+            f32 x0 = ox + g.x0 * p.units_per_pixel, x1 = ox + g.x1 * p.units_per_pixel;
+            f32 yt = oy + g.y0 * sy, yb = oy + g.y1 * sy;
+            f32 u0 = g.u0, u1 = g.u1, v0 = g.v0, v1 = g.v1;
+            if (p.clip && (!clip_span(x0, x1, u0, u1, p.clip->min.x, p.clip->max.x) ||
+                           !clip_span(yt, yb, v0, v1, p.clip->min.y, p.clip->max.y))) {
+                ++stats_.culled;
+                continue;
+            }
+            RawQuad q;
+            q.v[0] = {x0, yb, u0, v1, color, packed};
+            q.v[1] = {x1, yb, u1, v1, color, packed};
+            q.v[2] = {x1, yt, u1, v0, color, packed};
+            q.v[3] = {x0, yt, u0, v0, color, packed};
+            if (!visible(q.v)) {
+                ++stats_.culled;
+                continue;
+            }
+            push_item(key, ItemKind::Quad, static_cast<u32>(quads_.size()));
+            quads_.push_back(q);
         }
-        RawQuad q;
-        q.v[0] = {x0, yb, u0, v1, color, packed};
-        q.v[1] = {x1, yb, u1, v1, color, packed};
-        q.v[2] = {x1, yt, u1, v0, color, packed};
-        q.v[3] = {x0, yt, u0, v0, color, packed};
-        if (!visible(q.v)) {
-            ++stats_.culled;
-            continue;
-        }
-        push_item(key, ItemKind::Quad, static_cast<u32>(quads_.size()));
-        quads_.push_back(q);
+    };
+    // Shadow, outline, fill: the radix sort is stable, so equal keys draw in this order.
+    if ((p.shadow_px.x != 0.0f || p.shadow_px.y != 0.0f) && p.shadow_color.a > 0.0f)
+        emit(p.shadow_px.x, p.shadow_px.y, p.shadow_color);
+    if (p.outline_px > 0.0f && p.outline_color.a > 0.0f) {
+        const f32 w = p.outline_px, d = 0.70710678f * p.outline_px;
+        const f32 taps[8][2] = {{-w, 0}, {w, 0}, {0, -w}, {0, w}, {-d, -d}, {d, -d}, {-d, d}, {d, d}};
+        for (const auto& t : taps) emit(t[0], t[1], p.outline_color);
     }
+    emit(0.0f, 0.0f, p.tint);
 }
 
 void SpriteBatch::add_tilemap(u32 id, const TilemapBake& bake, vec2 offset) {

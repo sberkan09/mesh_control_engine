@@ -1,16 +1,24 @@
 #include "mce/kit/sprite_extract.h"
 
 #include <cmath>
+#include <limits>
 
 #include "mce/asset/formats.h"
 #include "mce/ecs/hierarchy.h"
 #include "mce/ecs/transform.h"
+#include "mce/kit/effects.h"
 #include "mce/kit/particles.h"
+#include "mce/kit/render_textures.h"
+#include "mce/kit/video.h"
+#include "mce/loc/loc.h"
 #include "mce/log.h"
 #include "mce/memory/frame_slots.h"
 #include "mce/render/asset_upload.h"
 
 namespace mce::kit {
+
+// World::state_hash hashes component bytes: no padding.
+static_assert(sizeof(TextLabel) == 224);
 
 namespace {
 
@@ -31,6 +39,7 @@ render::SpriteSetId whole_texture_set(render::Renderer& r, u32 texture_key, rhi:
 ResultV SpriteExtract::init(render::Renderer& renderer, asset::AssetSystem* assets) {
     renderer_ = &renderer;
     assets_ = assets;
+    skeletons_ = Skeleton2DRegistry(assets);
     // A 1x1 white texture under a renderer-local key: solid quads take their color from the tint.
     white_key_ = renderer.textures().allocate_key();
     static constexpr u8 kWhite[4] = {255, 255, 255, 255};
@@ -56,10 +65,17 @@ void SpriteExtract::release_handles() {
             if (t.handle.generation != 0) assets_->release(t.handle);
             if (t.normal_handle.generation != 0) assets_->release(t.normal_handle);
         }
-    if (renderer_)
+    if (assets_)
+        for (const SheetEntry& s : sheets_)
+            if (s.texture.generation != 0) assets_->release(s.texture);
+    if (renderer_) {
         for (const TextureEntry& t : textures_)
             if (t.set.valid() && !(t.set == missing_set_)) renderer_->sprite_sets().destroy(t.set);
+        for (const SheetEntry& s : sheets_)
+            if (s.set.valid()) renderer_->sprite_sets().destroy(s.set);
+    }
     textures_.clear();
+    sheets_.clear();
     fonts_.clear();  // the renderer keeps font storage until shutdown
 }
 
@@ -78,6 +94,7 @@ void SpriteExtract::shutdown() {
 void SpriteExtract::reset(asset::AssetSystem* assets) {
     release_handles();
     assets_ = assets;
+    skeletons_ = Skeleton2DRegistry(assets);
 }
 
 render::SpriteSetId SpriteExtract::sprite_set(asset::Guid guid, asset::Guid normal) {
@@ -129,10 +146,43 @@ render::SpriteSetId SpriteExtract::sprite_set(asset::Guid guid, asset::Guid norm
                 }
             }
             e.set = renderer_->create_sprite_set(d);
+            e.regions.push_back(kWholeTexture);
         }
     }
-    textures_.push_back(e);
-    return e.set;
+    const render::SpriteSetId set = e.set;
+    textures_.push_back(static_cast<TextureEntry&&>(e));
+    return set;
+}
+
+u32 SpriteExtract::region_index(render::SpriteSetId set, const math::vec4& uv) {
+    if (uv.x == 0.0f && uv.y == 0.0f && uv.z == 1.0f && uv.w == 1.0f) return 0;
+    if (!renderer_ || set == white_set_ || set == missing_set_) return 0;
+    for (TextureEntry& t : textures_) {
+        if (!(t.set == set) || t.regions.empty()) continue;
+        for (u32 i = 1; i < t.regions.size(); ++i) {
+            const render::SpriteRegion& r = t.regions[i];
+            if (r.u0 == uv.x && r.v0 == uv.y && r.u1 == uv.z && r.v1 == uv.w) return i;
+        }
+        constexpr u32 kMaxRegions = 4096;
+        if (t.regions.size() >= kMaxRegions) return 0;
+        render::SpriteRegion r = kWholeTexture;
+        r.u0 = uv.x;
+        r.v0 = uv.y;
+        r.u1 = uv.z;
+        r.v1 = uv.w;
+        t.regions.push_back(r);
+        render::SpriteSets& sets = renderer_->sprite_sets();
+        render::SpriteSetDesc d;
+        d.texture_key = sets.texture_key(set);
+        d.filter = sets.filter(set);
+        d.lit = sets.lit(set);
+        d.normal_key = sets.normal_key(set);
+        d.regions = t.regions.span();
+        d.debug_name = d.lit ? "kit.sprite.lit" : "kit.sprite";
+        sets.update(set, d);
+        return static_cast<u32>(t.regions.size() - 1);
+    }
+    return 0;
 }
 
 const render::Font* SpriteExtract::font(asset::Guid guid) {
@@ -159,6 +209,64 @@ const render::Font* SpriteExtract::font(asset::Guid guid) {
     return e.ok ? &fonts_.back().font : nullptr;
 }
 
+render::SpriteSetId SpriteExtract::ui_sheet_set(asset::Guid guid, u32* region_count) {
+    if (region_count) *region_count = 0;
+    if (guid == asset::Guid{}) return {};
+    for (const SheetEntry& s : sheets_)
+        if (s.guid == guid) {
+            if (region_count) *region_count = s.regions;
+            return s.set;
+        }
+    SheetEntry e;
+    e.guid = guid;
+    if (assets_ && renderer_) {
+        const asset::AssetKey key = assets_->find(guid);
+        Result<asset::AssetHandle<asset::SpriteSheet>> h =
+            key != asset::kInvalidAssetKey ? assets_->load_sync<asset::SpriteSheet>(key)
+                                           : Result<asset::AssetHandle<asset::SpriteSheet>>(Error(Errc::NotFound, "kit.sheet"));
+        if (h) {
+            Result<asset::SpriteSheetView> v = asset::SpriteSheetView::read(assets_->resolve(h.value()));
+            const asset::Guid tex = v ? v.value().header->texture_guid() : asset::Guid{};
+            const asset::AssetKey tkey = tex == asset::Guid{} ? asset::kInvalidAssetKey : assets_->find(tex);
+            Result<asset::AssetHandle<asset::Texture>> th =
+                tkey != asset::kInvalidAssetKey ? assets_->load_sync<asset::Texture>(tkey)
+                                                : Result<asset::AssetHandle<asset::Texture>>(Error(Errc::NotFound, "kit.sheet"));
+            auto tv = th ? asset::TextureView::read(assets_->resolve(th.value())) : Result<asset::TextureView>(Error(Errc::NotFound, "kit.sheet"));
+            if (tv && !v.value().regions.empty()) {
+                render::SpriteSetDesc d;
+                d.texture_key = tkey;
+                // Regions sized so that width_m × pixels_per_meter is the region's width in texels.
+                const f32 w = static_cast<f32>(tv.value().header->width), hgt = static_cast<f32>(tv.value().header->height);
+                Array<render::SpriteRegion> regions;
+                for (const asset::SpriteSheetRegion& r : v.value().regions) {
+                    render::SpriteRegion sr;
+                    sr.u0 = r.u0;
+                    sr.v0 = r.v0;
+                    sr.u1 = r.u1;
+                    sr.v1 = r.v1;
+                    sr.width_m = (r.u1 - r.u0) * w / d.pixels_per_meter;
+                    sr.height_m = (r.v1 - r.v0) * hgt / d.pixels_per_meter;
+                    regions.push_back(sr);
+                }
+                d.regions = regions.span();
+                if ((tv.value().header->flags & asset::TextureFlags::LinearFilter) != 0) d.filter = rhi::Filter::Linear;
+                d.debug_name = "kit.ui_sheet";
+                e.set = renderer_->create_sprite_set(d);
+                e.regions = static_cast<u32>(regions.size());
+                e.texture = asset::AnyHandle(th.value());
+            } else if (th) {
+                assets_->release(asset::AnyHandle(th.value()));
+            }
+            assets_->release(asset::AnyHandle(h.value()));  // the set copied the regions
+        }
+        if (!e.set.valid())
+            MCE_LOG_WARN("kit: sprite sheet {} (or its texture) cannot be loaded as a UI skin", asset::to_string(guid).view());
+    }
+    if (region_count) *region_count = e.regions;
+    sheets_.push_back(e);
+    return e.set;
+}
+
 // Where an entity is drawn: its WorldTransform when the hierarchy wrote one (ChildOf scenes,
 // ADR-0030 §5), else its LocalTransform. Hierarchy-less scenes (every scene before M6) take only
 // the first query of each pair, in the same order as before.
@@ -183,13 +291,13 @@ Placement shifted(Placement p, const Parallax& px, math::vec2 cam) {
 template <typename C, typename Fn>
 void each_placed(World& world, math::vec2 cam, Fn&& fn) {
     world.query<const LocalTransform, const C>().template without<WorldTransform, Parallax>().each(
-        [&](const LocalTransform& t, const C& c) { fn(placement(t), c, nullptr); });
+        [&](Entity e, const LocalTransform& t, const C& c) { fn(e, placement(t), c, nullptr); });
     world.query<const WorldTransform, const C>().template without<Parallax>().each(
-        [&](const WorldTransform& t, const C& c) { fn(placement(t), c, nullptr); });
+        [&](Entity e, const WorldTransform& t, const C& c) { fn(e, placement(t), c, nullptr); });
     world.query<const LocalTransform, const C, const Parallax>().template without<WorldTransform>().each(
-        [&](const LocalTransform& t, const C& c, const Parallax& p) { fn(shifted(placement(t), p, cam), c, &p); });
+        [&](Entity e, const LocalTransform& t, const C& c, const Parallax& p) { fn(e, shifted(placement(t), p, cam), c, &p); });
     world.query<const WorldTransform, const C, const Parallax>().each(
-        [&](const WorldTransform& t, const C& c, const Parallax& p) { fn(shifted(placement(t), p, cam), c, &p); });
+        [&](Entity e, const WorldTransform& t, const C& c, const Parallax& p) { fn(e, shifted(placement(t), p, cam), c, &p); });
 }
 
 }  // namespace
@@ -225,10 +333,22 @@ void SpriteExtract::collect_lights(World& world, render::SpriteBatch& batch) {
     batch.set_lights(lights);
 }
 
+void SpriteExtract::add_fill(render::SpriteBatch& batch, const math::Color& tint) {
+    if (!white_set_.valid()) return;
+    const math::aabb2& b = batch.view().world_bounds;
+    render::SpriteInstance inst;
+    inst.position = (b.min + b.max) * 0.5f;
+    inst.scale = (b.max - b.min) * 1.02f + math::vec2{0.01f, 0.01f};
+    inst.tint = tint;
+    inst.set = white_set_;
+    inst.sort_layer = std::numeric_limits<i16>::min();
+    batch.add(inst);
+}
+
 void SpriteExtract::extract(World& world, render::SpriteBatch& batch) {
     const math::vec2 cam = batch.view().center;
     collect_lights(world, batch);
-    each_placed<Sprite>(world, cam, [&](const Placement& t, const Sprite& s, const Parallax* px) {
+    each_placed<Sprite>(world, cam, [&](Entity ent, const Placement& t, const Sprite& s, const Parallax* px) {
         render::SpriteInstance inst;
         inst.position = {t.position.x, t.position.y};
         inst.rotation = angle_z(t.rotation);
@@ -236,7 +356,20 @@ void SpriteExtract::extract(World& world, render::SpriteBatch& batch) {
         inst.pivot = s.pivot;
         inst.tint = s.tint;
         inst.set = sprite_set(s.texture.guid, s.normal_map.guid);
-        inst.region = 0;
+        inst.region = region_index(inst.set, s.region);
+        // A VideoPlayer on the entity shows its film in place of the texture (video.h).
+        if (const render::SpriteSetId film = videos_ ? videos_->sprite_set(ent) : render::SpriteSetId{}; film.valid()) {
+            inst.set = film;
+            inst.region = 0;
+        }
+        if (render_textures_) {
+            if (const ShowRenderTexture* show = world.try_get<ShowRenderTexture>(ent)) {
+                if (const render::SpriteSetId rt = render_textures_->sprite_set(show->source); rt.valid()) {
+                    inst.set = rt;
+                    inst.region = 0;
+                }
+            }
+        }
         inst.sort_layer = s.layer;
         inst.sort_order = s.order;
         inst.flip_x = s.flip_x;
@@ -259,22 +392,105 @@ void SpriteExtract::extract(World& world, render::SpriteBatch& batch) {
         }
     });
 
-    each_placed<TextLabel>(world, cam, [&](const Placement& t, const TextLabel& l, const Parallax*) {
+    // 2D skeletons: each visible one's slots in slot order, on the component's layer and order
+    // (skeleton2d.h). Equal keys keep submission order, so slots sharing a texture stack in order.
+    // Quads go in as sprites, meshes as triangles. Deform offsets are sampled here from the
+    // animator's saved state (skeleton2d.h: a pure function of hashed fields, so nothing to save).
+    Skeleton2DRegistry* skeletons = world.try_resource<Skeleton2DRegistry>();
+    if (!skeletons) skeletons = &skeletons_;
+    each_placed<Skeleton2D>(world, cam, [&](Entity e, const Placement& t, const Skeleton2D& sk, const Parallax*) {
+        if (!sk.visible) return;
+        const Skeleton2DRegistry::Def* def = skeletons->resolve(sk.skeleton.guid);
+        if (!def) return;
+        draws_.clear();
+        deform_.clear();
+        const Skeleton2DDeform* deform = nullptr;
+        if (const Skeleton2DAnimator* a = world.try_get<Skeleton2DAnimator>(e); a && !def->attachments.empty()) {
+            asset::AnimGraphView g;
+            const bool graphed = a->graph.guid != asset::Guid{} && skeletons->graph(a->graph.guid, g);
+            Skeleton2DBlend blend;
+            blend.deform = &deform_;
+            skeleton2d_animator_sample(*def, *a, graphed ? &g : nullptr, blend);
+            deform = &deform_;
+        }
+        // IK (M-ANIM2D 4): the same targets and mixes the tick solves with.
+        Skeleton2DIKTargets targets;
+        Skeleton2DIK ik_scratch;
+        const Skeleton2DIK* ik = nullptr;
+        if (!def->ik.empty()) {
+            skeleton2d_ik_targets(world, e, *def, sk, targets);
+            ik = skeleton2d_ik_state(world, e, *def, *skeletons, ik_scratch);
+        }
+        skeleton2d_draws(*def, sk, world.try_get<Skeleton2DSlots>(e), deform, ik, &targets,
+                         transform_2d(t.position, t.rotation, t.scale), draws_);
+        // Merge quads and meshes by slot: both lists are in slot order.
+        usize qi = 0, mi = 0;
+        while (qi < draws_.quads.size() || mi < draws_.meshes.size()) {
+            const bool quad =
+                mi >= draws_.meshes.size() || (qi < draws_.quads.size() && draws_.quads[qi].slot < draws_.meshes[mi].slot);
+            if (quad) {
+                const Skeleton2DQuad& q = draws_.quads[qi++];
+                render::SpriteInstance inst;
+                inst.position = q.position;
+                inst.rotation = q.rotation;
+                inst.scale = q.scale;
+                inst.pivot = q.pivot;
+                inst.tint = q.tint;
+                inst.set = sprite_set(q.texture);
+                inst.region = region_index(inst.set, q.rect);
+                inst.sort_layer = sk.layer;
+                inst.sort_order = sk.order;
+                batch.add(inst);
+                continue;
+            }
+            const Skeleton2DMesh& m = draws_.meshes[mi++];
+            render::SpriteTriangle tri;
+            tri.set = sprite_set(m.texture);
+            tri.sort_layer = sk.layer;
+            tri.sort_order = sk.order;
+            tri.rotation = m.rotation;
+            tri.flip_y = m.mirrored;
+            for (u32 k = 0; k + 2 < m.index_count; k += 3) {
+                for (u32 c = 0; c < 3; ++c) {
+                    const Skeleton2DMeshVertex& v = draws_.vertices[m.first_vertex + draws_.indices[m.first_index + k + c]];
+                    tri.v[c].position = v.position;
+                    tri.v[c].uv = v.uv;
+                    tri.v[c].tint = m.tint;
+                }
+                batch.add_triangle(tri);
+            }
+        }
+    });
+
+    const loc::Localization* l10n = world.try_resource<loc::Localization>();
+    each_placed<TextLabel>(world, cam, [&](Entity, const Placement& t, const TextLabel& l, const Parallax*) {
         const render::Font* f = font(l.font.guid);
-        if (!f || l.text.view().empty() || f->face.metrics().pixel_height <= 0.0f) return;
-        render::TextLayout layout(mem::frame());
+        StringView text = l.text.view();
+        if (!l.loc_key.empty() && l10n) text = l10n->text(l.loc_key.view());
+        if (!f || text.empty() || f->face.metrics().pixel_height <= 0.0f) return;
+        const f32 baked = f->face.metrics().pixel_height;  // the layout's pixels: `height` is `baked` of them
+        const f32 upp = l.height * t.scale.y / baked;
+        render::TextLayout layout(mem::has_frame_arena() ? mem::frame() : mem::heap());
         render::TextLayoutDesc desc;
-        render::layout_text(f->face, l.text.view(), desc, layout);
-        const f32 upp = l.height * t.scale.y / f->face.metrics().pixel_height;
+        desc.align = static_cast<render::TextAlign>(l.align);
+        desc.letter_spacing = l.letter_spacing * baked;
+        desc.line_spacing = l.line_height > 0.0f ? l.line_height : 1.0f;
+        if (l.wrap_width > 0.0f && upp > 0.0f) desc.max_width = l.wrap_width * t.scale.x / upp;
+        render::layout_text(f->face, text, desc, layout);
         render::TextPlacement p;
         p.units_per_pixel = upp;
         p.y_down = false;
         p.tint = l.color;
         p.sort_layer = l.layer;
         p.sort_order = l.order;
+        p.outline_px = l.outline_width * baked;
+        p.outline_color = l.outline_color;
+        p.shadow_px = {l.shadow_offset.x * baked, -l.shadow_offset.y * baked};  // layout pixels are +y down
+        p.shadow_color = l.shadow_color;
+        const f32 box = desc.max_width > 0.0f ? desc.max_width : layout.width;  // the lines align inside it
         f32 x = t.position.x;
-        if (l.align == TextAlign::Center) x -= 0.5f * layout.width * upp;
-        else if (l.align == TextAlign::Right) x -= layout.width * upp;
+        if (l.align == TextAlign::Center) x -= 0.5f * box * upp;
+        else if (l.align == TextAlign::Right) x -= box * upp;
         p.origin = {x, t.position.y + 0.5f * layout.height * upp};
         batch.add_text(*f, layout, p);
     });
@@ -284,7 +500,7 @@ void SpriteExtract::extract(World& world, render::SpriteBatch& batch) {
         ps->draw(batch, [](void* self, asset::Guid tex) { return static_cast<SpriteExtract*>(self)->sprite_set(tex); }, this);
 
     for (TilemapEntry& e : tilemaps_) e.used = false;
-    each_placed<TilemapLayer>(world, cam, [&](const Placement& t, const TilemapLayer& l, const Parallax* px) {
+    each_placed<TilemapLayer>(world, cam, [&](Entity, const Placement& t, const TilemapLayer& l, const Parallax* px) {
         // A parallax layer stays baked where it was authored; the shift is a draw-time offset.
         const math::vec2 at{t.position.x, t.position.y};
         const math::vec2 shift = px ? math::vec2{cam.x * (1.0f - px->factor.x), cam.y * (1.0f - px->factor.y)} : math::vec2{};
@@ -405,26 +621,53 @@ bool SpriteExtract::post_2d(World& world, render::Post2D& out) {
             }
         }
     });
-    return found && out.any();
+    // The player's accessibility settings (M-ACCESS): the color-vision correction runs with or
+    // without the camera's own effects; motion_scale tones the aberration down.
+    render::apply_accessibility(render::accessibility_settings(), out);
+    return out.any();
 }
+
+namespace {
+
+// `shake` (may be null): the camera's CameraShake2D offset this tick.
+void camera_from(const LocalTransform& t, const Camera2DComponent& c, const CameraShake2D* shake, render::Camera2D& out,
+                 f32& pixels_per_meter, math::Color* clear_color) {
+    out.position = {t.position.x, t.position.y};
+    out.zoom = c.zoom;
+    out.rotation = angle_z(t.rotation);
+    if (shake) {  // reduced motion (M-ACCESS) scales the view's shake, never the component
+        const f32 motion = render::accessibility_settings().motion_scale;
+        out.position = out.position + shake->offset * motion;
+        out.rotation += shake->offset_rotation * motion;
+    }
+    out.pixel_snap = c.pixel_snap;
+    out.fit_width = c.fit_width;
+    out.fit_height = c.fit_height;
+    pixels_per_meter = c.pixels_per_meter;
+    if (clear_color) *clear_color = c.clear_color;
+}
+
+}  // namespace
 
 bool primary_camera(World& world, render::Camera2D& out, f32& pixels_per_meter, math::Color* clear_color) {
     out = render::Camera2D{};
     pixels_per_meter = 48.0f;
     bool found = false;
-    world.query<const LocalTransform, const Camera2DComponent>().each([&](const LocalTransform& t, const Camera2DComponent& c) {
+    world.query<const LocalTransform, const Camera2DComponent>().each([&](Entity e, const LocalTransform& t, const Camera2DComponent& c) {
         if (found || !c.primary) return;
         found = true;
-        out.position = {t.position.x, t.position.y};
-        out.zoom = c.zoom;
-        out.rotation = angle_z(t.rotation);
-        out.pixel_snap = c.pixel_snap;
-        out.fit_width = c.fit_width;
-        out.fit_height = c.fit_height;
-        pixels_per_meter = c.pixels_per_meter;
-        if (clear_color) *clear_color = c.clear_color;
+        camera_from(t, c, world.try_get<CameraShake2D>(e), out, pixels_per_meter, clear_color);
     });
     return found;
+}
+
+bool camera_2d_of(World& world, Entity e, render::Camera2D& out, f32& pixels_per_meter, math::Color* clear_color) {
+    if (!world.alive(e)) return false;
+    const LocalTransform* t = world.try_get<LocalTransform>(e);
+    const Camera2DComponent* c = world.try_get<Camera2DComponent>(e);
+    if (!t || !c) return false;
+    camera_from(*t, *c, world.try_get<CameraShake2D>(e), out, pixels_per_meter, clear_color);
+    return true;
 }
 
 }  // namespace mce::kit

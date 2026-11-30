@@ -101,6 +101,7 @@ public:
     TextureDesc texture_desc(TextureHandle) const override;
 
     void begin_frame(u64 frame_index) override;
+    u64 frame_index() const override { return frame_index_; }
     void submit(const CommandBuffer& cmd) override;
     void end_frame() override;
     void present(bool vsync) override;
@@ -148,6 +149,7 @@ private:
     void exec_draw_indirect(const cmd::DrawIndirect& d);
     void exec_resolve(const cmd::Resolve& r);
     void exec_bind_storage_image(const cmd::BindStorageImage& c);
+    void exec_draw_indirect_buffer(const cmd::DrawIndirectBuffer& d);
     void exec_dispatch(const cmd::Dispatch* direct, const cmd::DispatchIndirect* indirect);
     void exec_barrier(u32 bits);
     void exec_write_timestamp(u32 index);

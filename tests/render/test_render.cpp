@@ -529,6 +529,74 @@ TEST_CASE("render: text goes through the batch as coverage quads") {
     CHECK(v[0].y == doctest::Approx(32.0f));  // bottom: + glyph height (y down)
 }
 
+TEST_CASE("render: letter spacing widens the gaps between glyphs, not the ends (M-UI-DATA 4)") {
+    TestFont tf;
+    const FontFace face = tf.face();
+    TextLayout out;
+    TextLayoutDesc d;
+    d.letter_spacing = 3.0f;
+    layout_text(face, "AVA", d, out);
+    REQUIRE(out.quads.size() == 3);
+    CHECK(out.quads[0].x0 == doctest::Approx(1.0f));
+    CHECK(out.quads[1].x0 == doctest::Approx(1.0f + 10.0f - 2.0f + 3.0f));  // kerned, then spaced
+    CHECK(out.quads[2].x0 == doctest::Approx(1.0f + 20.0f - 2.0f + 6.0f));
+    CHECK(out.width == doctest::Approx(30.0f - 2.0f + 6.0f));  // two gaps, no space after the last glyph
+    CHECK(measure_text(face, "AVA", d).x == doctest::Approx(out.width));
+
+    // Wrapping counts the spacing: "aaa aaa" is 70 px wide without it (one line in 75 px) and
+    // 88 px with it (two lines).
+    d.max_width = 75.0f;
+    layout_text(face, "aaa aaa", d, out);
+    CHECK(out.lines == 2);
+    d.letter_spacing = 0.0f;
+    layout_text(face, "aaa aaa", d, out);
+    CHECK(out.lines == 1);
+}
+
+TEST_CASE("render: a text shadow and outline draw under the fill in order (M-UI-DATA 4)") {
+    BatchFixture f;
+    TestFont tf;
+    SpriteSetDesc fd;
+    fd.texture_key = 9;
+    fd.coverage = true;
+    Font font{tf.face(), f.sets.create(fd)};
+    TextLayout layout;
+    layout_text(font.face, "Hi", {}, layout);
+
+    SpriteBatch batch(f.sets, mem::heap());
+    batch.begin(compute_screen_view({800, 600}), PassId::Screen2D);
+    TextPlacement p;
+    p.origin = vec2(10, 20);
+    p.tint = math::Color::white();
+    p.shadow_px = vec2(2, 3);
+    p.shadow_color = math::Color{0, 0, 0, 0.5f};
+    p.outline_px = 1.0f;
+    p.outline_color = math::Color{1, 0, 0, 1};
+    batch.add_text(font, layout, p);
+    batch.build();
+    REQUIRE(batch.stats().quads == 2 * (1 + 8 + 1));  // shadow, 8 outline taps, fill
+    REQUIRE(batch.groups().size() == 1);
+    const SpriteVertex* v = batch.vertices().data();
+    // The shadow comes first, moved by (2, 3) pixels (y down); the fill is last, unmoved.
+    CHECK(v[3].x == doctest::Approx(11.0f + 2.0f));
+    CHECK(v[3].y == doctest::Approx(20.0f + 3.0f));
+    const SpriteVertex* fill = v + 4 * 2 * 9;
+    CHECK(fill[3].x == doctest::Approx(11.0f));
+    CHECK(fill[3].y == doctest::Approx(20.0f));
+    CHECK(fill[0].color == v[4 * 2 * 9].color);
+    CHECK(v[0].color != fill[0].color);  // the shadow's color
+    const SpriteVertex* ring = v + 4 * 2;  // first outline tap: one pixel left
+    CHECK(ring[3].x == doctest::Approx(10.0f));
+    CHECK(ring[0].color != fill[0].color);
+
+    // Without a look the text is one copy, as before.
+    batch.begin(compute_screen_view({800, 600}), PassId::Screen2D);
+    TextPlacement plain;
+    batch.add_text(font, layout, plain);
+    batch.build();
+    CHECK(batch.stats().quads == 2);
+}
+
 TEST_CASE("render: batch build is deterministic") {
     BatchFixture f;
     auto run = [&](Array<SpriteVertex>& out) {
@@ -589,4 +657,77 @@ TEST_CASE("FR-R2D-090: lit quads carry their orientation in the reserved vertex 
     CHECK(b.vertices()[0].packed == 0u);
     CHECK((b.vertices()[4].packed >> 24) == vertex_flags::kLit);
     CHECK(((b.vertices()[4].packed >> 8) & 0x3FFFu) == pack_orientation(1.0f, false, false));
+}
+
+TEST_CASE("render: a triangle is a degenerate quad in the sprite stream (M-ANIM2D 3)") {
+    BatchFixture f;
+    SpriteBatch batch(f.sets, mem::heap());
+    batch.begin(f.view);
+    batch.add(f.sprite(f.a, vec2(-3, 0)));  // a sprite first: the triangle keeps submission order after it
+    SpriteTriangle t;
+    t.set = f.a;
+    t.region = 1;  // u 0.5..1, v 0.5..1, array layer 3
+    t.v[0] = {vec2(0, 0), vec2(0, 1), math::Color{1, 0, 0, 1}};
+    t.v[1] = {vec2(1, 0), vec2(1, 1), math::Color{0, 1, 0, 1}};
+    t.v[2] = {vec2(0, 1), vec2(0.5f, 0), math::Color{0, 0, 1, 0.5f}};
+    batch.add_triangle(t);
+    batch.build();
+    CHECK(batch.stats().triangles == 1);
+    CHECK(batch.stats().quads == 2);
+    REQUIRE(batch.groups().size() == 1);  // same set and blend: one group, one draw
+    REQUIRE(batch.vertices().size() == 8);
+    const SpriteVertex* v = batch.vertices().data() + 4;
+    CHECK(v[0].x == 0.0f);
+    CHECK(v[1].x == 1.0f);
+    CHECK(v[2].y == 1.0f);
+    CHECK(v[0].u == 0.5f);  // uv 0..1 maps onto the region
+    CHECK(v[0].v == 1.0f);
+    CHECK(v[1].u == 1.0f);
+    CHECK(v[2].u == 0.75f);
+    CHECK(v[2].v == 0.5f);
+    CHECK(v[0].color == 0xFF'0000FFu);  // per-vertex tints
+    CHECK(v[1].color == 0xFF'00FF00u);
+    CHECK(v[2].color == 0x80'FF0000u);
+    CHECK((v[0].packed & 0xFFu) == 3u);
+    // v3 = v2, so the shared index pattern's second triangle (2, 3, 0) has no area.
+    CHECK(v[3].x == v[2].x);
+    CHECK(v[3].y == v[2].y);
+    CHECK(v[3].u == v[2].u);
+    CHECK(v[3].v == v[2].v);
+    CHECK(v[3].color == v[2].color);
+    CHECK(v[3].packed == v[2].packed);
+    CHECK(batch.draw_args()[0].index_count == 2 * 6);
+
+    // Culled when its bounds miss the view; an invalid set is culled too.
+    batch.begin(f.view);
+    for (SpriteTriangle::Vertex& x : t.v) x.position.x += 100.0f;
+    batch.add_triangle(t);
+    t.set = SpriteSetId{999};
+    batch.add_triangle(t);
+    batch.build();
+    CHECK(batch.stats().culled == 2);
+    CHECK(batch.vertices().empty());
+
+    // A lit set orients the triangle's normals like a sprite's.
+    SpriteSets sets;
+    SpriteRegion r;
+    SpriteSetDesc d;
+    d.regions = Span<const SpriteRegion>(&r, 1);
+    d.lit = true;
+    d.normal_key = 9;
+    const SpriteSetId lit = sets.create(d);
+    SpriteBatch b(sets, mem::heap());
+    Camera2D cam;
+    b.begin(compute_view_2d(cam, {256, 256}, 16.0f));
+    SpriteTriangle l;
+    l.set = lit;
+    l.v[1].position = {1, 0};
+    l.v[2].position = {0, 1};
+    l.rotation = 1.0f;
+    l.flip_y = true;
+    b.add_triangle(l);
+    b.build();
+    REQUIRE(b.vertices().size() == 4);
+    CHECK((b.vertices()[0].packed >> 24) == vertex_flags::kLit);
+    CHECK(((b.vertices()[0].packed >> 8) & 0xFFFFu) == pack_orientation(1.0f, false, true));
 }

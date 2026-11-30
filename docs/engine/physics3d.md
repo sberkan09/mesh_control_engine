@@ -31,12 +31,29 @@ One header, `include/mce/physics3d/world3d.h`, namespace `mce::physics`. It name
   params)` drives a Jolt `CharacterVirtual` and returns `MoveResult3D` with `ControllerFlags3D`
   (`Ground`, `SteepGround`, `Wall`, `Ceiling`, `OnMovingBody`). `controller_state` returns the last
   result. Gravity, jumps and input are folded into `delta` by gameplay.
+- `set_character_height(e, half_height, params, force)` (M-MOVE3D 1) resizes the capsule with its
+  feet kept in place: the shorter capsule hangs below the standing centre, and queries see it
+  there. Without `force` it refuses (false) when the new capsule would overlap geometry, which is how a
+  crouched character stays down under a ceiling.
+- Vehicles: `create_vehicle(VehicleDesc3D)` (Jolt wheeled vehicle with any wheels and axles; M-MOVE3D 3 adds
+  `anti_roll_bars` as `AntiRollBar3D` wheel pairs with a stiffness, and `shift_up_rpm` /
+  `shift_down_rpm`), `set_vehicle_input`, `vehicle_state`. Each `WheelState3D` reports
+  `longitudinal_slip` and `lateral_slip` (rad) while it touches the ground, 0 otherwise.
 - `camera_sweep(from, to, radius)`: sphere sweep along a camera boom against static and kinematic
   geometry. Dynamic props and characters never pull the camera in. Returns `ShapeHit3D`, whose
   `position` is the safe camera centre.
 - Queries: `raycast` and sphere `shape_cast`, closest hit, ties broken by creation order, filtered by
-  `QueryFilter3D` (layer mask, exclude span, `include_dynamic`).
+  `QueryFilter3D` (layer mask, exclude span, `include_dynamic`, `include_characters`).
+  `overlap_sphere` and `overlap_box` (turned by a quaternion) list every body touching the shape in
+  creation order and return the total count, even past the span's end (M-GAMEPLAY3D 6). Characters
+  are `CharacterVirtual`s outside Jolt's body queries, so with `include_characters` `raycast` and
+  the overlaps test their capsules directly; a body wins a tie with a character. `shape_cast` never
+  sees characters.
 - `hash_state(seed)` and `stats()` (bodies, active bodies, characters).
+- Floating origin (M-OPENWORLD A2): `World3D::shift_origin(delta)` moves every body and character by
+  `-delta` without waking anything, and the world-held end of every joint to the world; `NavMesh3D`
+  keeps an `origin_offset` added at the Detour boundary, so a rebase moves queries, obstacles and crowd
+  agents without rewriting the mesh. The kit calls both from its `ecs::on_origin_shift` listeners.
 
 `World3D` mirrors `World2D`'s method spelling (`step`, `create_body`, `destroy_body`, `has_body`,
 `set_linear_velocity`, `teleport`, `body_state`, `raycast`, `shape_cast`, `controller_state`,
@@ -71,10 +88,15 @@ ctest `test_physics3d` (no GPU), sources in `tests/physics3d/`. No test names Jo
   kinematic velocity and teleport, "step asserts on a non-fixed dt", layers and masks, same-binary
   hash, "Jolt allocations go through the MCE heap and are released with the last world".
 - `test_queries.cpp`: raycast (including a triangle mesh), sphere cast, "camera_sweep: the boom
-  stops in front of walls, ignores props and characters".
+  stops in front of walls, ignores props and characters", "queries: sphere and box overlaps list
+  every touching body in creation order", "queries: characters show in rays and overlaps only when
+  asked".
 - `test_character.cpp`: ground, walls and sliding, step climbing up to `step_height`, slope limits,
   ceiling, moving-platform carry, pushing props, "same-binary determinism of a scripted walk".
 - `test_mirror.cpp`: "mirror: 2D and 3D worlds share method spelling (compile-time)".
+- `test_budget.cpp` (M-GAMEPLAY3D gate): "budget3d: 2,000 dynamic bodies step within budget" (< 3 ms
+  per step in optimized builds; 0.47 ms in clang Release on the CI container) and "budget3d: a
+  2,000-body pile with hinged pairs stays deterministic".
 
 Also: `sample_physics3d_headless_300`, the determinism stage (3 runs, Debug and Release, of
 `sample_physics3d_headless`), `sample_04_cubes_walk_300`, and the editor's "orbit camera:" cases in
@@ -102,3 +124,13 @@ From ADR-0003 §9 and the M5b "Open" table:
 - `QueryFilter3D` and the 2D `QueryFilter` are separate types; unifying them is left for the ECS
   bridge work (ADR-0003 §4).
 - Jolt has not been built with MSVC yet (ADR-0003 §2, ADR-0018).
+
+## Camera-only layer (M-DRIVEFEEL)
+
+Layer 15 (`kCameraLayer`) is the camera-only layer. Give a body there `mask = 0` and nothing collides with it; only
+`World3D::camera_sweep` and a filter that names the layer see it. `QueryFilter3D::layer_mask` defaults to
+`kDefaultQueryMask` (`0x7FFF`), and the kit (weapons, projectiles, sensors, line of sight, sound occlusion, the nav bake)
+ANDs its own masks with it, so a canopy collider stops the camera boom but not shots, sight, noise or the navmesh. A
+`BoxCollider3D` takes `layer: 15, mask: 0`.
+
+The editor's orbit camera also uses `camera_sweep`, so it stops on camera-only colliders too.

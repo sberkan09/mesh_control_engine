@@ -4,16 +4,23 @@
 
 #include "tools.h"
 
+#include "agent_sim.h"
+#include "tools_docs.h"
+#include "tool_args.h"
+#include "tools_team.h"
+
 #include <algorithm>
 #include <cstring>
 
 #include "mce/convar.h"
 #include "mce/cook/fs.h"
+#include "mce/cook/impostor.h"
 #include "mce/cook/scene_text.h"
 #include "mce/ecs/transform.h"
 #include "mce/input/script.h"
 #include "mce/log.h"
 #include "mce/mcp/headless_run.h"
+#include "mce/kit/nav3d.h"
 #include "mce/mcp/values.h"
 
 namespace mce::mcp {
@@ -30,7 +37,9 @@ constexpr u64 kMaxTicks = 36000;  // ten minutes of sim at 60 Hz
 constexpr u64 kMaxLogLines = 200;
 constexpr usize kMaxDiagnostics = 200;
 
-// ---------------------------------------------------------------- helpers
+}  // namespace
+
+// ---------------------------------------------------------------- helpers (tool_args.h)
 
 bool fail(ToolCall& c, StringView msg) {
     c.error += msg;
@@ -152,7 +161,8 @@ bool scene_path(Server& server, StringView rel, cook::String& abs, cook::String&
         return false;
     }
     bool ok = !rel.empty() && rel.size() < 400 && rel[0] != '/' && rel.find('\\') == StringView::npos &&
-              rel.find(':') == StringView::npos && rel.size() > 8 && rel.substr(rel.size() - 8) == ".mcscene";
+              rel.find(':') == StringView::npos &&
+              ((rel.size() > 8 && rel.substr(rel.size() - 8) == ".mcscene") || (rel.size() > 9 && rel.substr(rel.size() - 9) == ".mcprefab"));
     for (usize start = 0; ok && start <= rel.size();) {
         usize end = rel.find('/', start);
         if (end == StringView::npos) end = rel.size();
@@ -163,12 +173,14 @@ bool scene_path(Server& server, StringView rel, cook::String& abs, cook::String&
     if (!ok) {
         err += "invalid scene path '";
         err += rel;
-        err += "': use a path under assets/ like \"scenes/level.mcscene\" (forward slashes, no '..')";
+        err += "': use a path under assets/ like \"scenes/level.mcscene\" or \"prefabs/enemy.mcprefab\" (forward slashes, no '..')";
         return false;
     }
     abs = server.session().project().asset_path(rel);
     return true;
 }
+
+namespace {
 
 cook::String guid_ref(asset::Guid g) {
     cook::String s("guid:");
@@ -186,6 +198,8 @@ void write_diag(JsonWriter& w, const cook::Diagnostic& d) {
     w.key("message").str(d.message.view());
     w.end_object();
 }
+
+}  // namespace
 
 void append_diags(cook::String& out, const cook::DiagList& diags, usize max) {
     usize n = 0;
@@ -226,6 +240,27 @@ void write_log_lines(JsonWriter& w, Span<const log::ConsoleLine> lines, usize ma
     w.end_array();
 }
 
+void write_script_errors(JsonWriter& w, const HeadlessRun& run) {
+    if (run.script_errors.empty()) return;
+    w.key("script_errors").begin_array();
+    for (const ScriptFailure& f : run.script_errors) w.begin_object().key("script").str(f.name.view()).key("error").str(f.error.view()).end_object();
+    w.end_array();
+}
+
+void write_script_profile(JsonWriter& w, const HeadlessRun& run) {
+    if (run.scripts.empty()) return;
+    w.key("scripts").begin_array();
+    for (const ScriptProfile& s : run.scripts) {
+        w.begin_object().key("script").str(s.name.view()).key("failed").boolean(s.failed);
+        w.key("updates").num_u(s.updates).key("peak_steps").num_u(s.peak_steps).key("budget_steps").num_u(s.budget_steps);
+        w.key("avg_steps").num_f(s.updates ? static_cast<double>(s.total_steps) / static_cast<double>(s.updates) : 0.0);
+        w.end_object();
+    }
+    w.end_array();
+}
+
+namespace {
+
 void write_component_object(JsonWriter& w, const DocComponent& c) {
     cook::String text;
     write_component(*c.type, c.data(), text);
@@ -251,6 +286,8 @@ void prefix_error(ToolCall& c, const refl::TypeRecord& t, cook::String& err) {
     c.error += err.view();
 }
 
+}  // namespace
+
 void progress(Server& server, cook::JsonValue token, u64 done, u64 total) {
     if (!token.valid()) return;
     cook::String params;
@@ -258,6 +295,8 @@ void progress(Server& server, cook::JsonValue token, u64 done, u64 total) {
     w.begin_object().key("progressToken").copy(token).key("progress").num_u(done).key("total").num_u(total).end_object();
     server.notify("notifications/progress", params.view());
 }
+
+namespace {
 
 bool refuse_unsaved(ToolCall& c, const char* what) {
     bool force = false;
@@ -427,6 +466,19 @@ bool entity_create(ToolCall& c) {
     if (name.size() >= 64) return fail(c, "argument 'name' must be shorter than 64 bytes");
     const cook::JsonValue comps = arg(c, "components");
     if (comps.valid() && !comps.is_object()) return arg_missing(c, "components", "an object of {\"Type\": {fields}}");
+    // A prefab instance: the prefab must be a registered .mcprefab; components override its root.
+    asset::Guid prefab;
+    if (const cook::JsonValue p = arg(c, "prefab"); p.valid()) {
+        const editor::ProjectAsset* a = nullptr;
+        StringView ref = p.is_string() ? p.as_string() : StringView();
+        if (ref.size() > 5 && ref.substr(0, 5) == "guid:") ref = ref.substr(5);
+        if (const Result<asset::Guid> g = asset::parse_guid(ref); g && c.server.session().project().is_open())
+            a = c.server.session().project().find(g.value());
+        if (!a || a->type != asset::ChunkType::Prefab)
+            return fail(c, "argument 'prefab' must name a .mcprefab of the project as \"guid:<uuid>\" (asset_list with type Prefab lists them)");
+        prefab = a->guid;
+        if (!transform) return fail(c, "a prefab instance always has its own LocalTransform: drop 'transform': false");
+    }
 
     // Validate every value before the entity exists: a failed call changes nothing.
     Array<Value> values;
@@ -447,20 +499,95 @@ bool entity_create(ToolCall& c) {
         }
     }
     EditorScene& s = scene(c);
-    const EntityId id = s.create_entity(name, transform, has_at ? static_cast<i32>(at) : -1);
+    const i32 where = has_at ? static_cast<i32>(at) : -1;
+    const EntityId id = prefab.is_null() ? s.create_entity(name, transform, where) : s.create_prefab_instance(name, prefab, where);
     for (Value& v : values) {
         s.add_component(id, *v.type);
         s.set_component(id, *v.type, v.data());
     }
-    c.out.begin_object().key("id").num_u(id).key("index").num_i(s.doc().index_of(id)).end_object();
+    c.out.begin_object().key("id").num_u(id).key("index").num_i(s.doc().index_of(id));
+    if (!prefab.is_null()) c.out.key("prefab").str(guid_ref(prefab).view());
+    c.out.end_object();
     return true;
+}
+
+// One entity-reference field that points into a set of entities about to be deleted.
+struct NulledLink {
+    EntityId owner;
+    const char* component;
+    cook::String field;  // "target", "slots[2].post"
+    EntityId target;
+};
+
+void find_links(const refl::TypeRecord& type, const u8* value, const Array<EntityId>& dead, EntityId owner, const char* component,
+                const cook::String& prefix, Array<NulledLink>& out) {
+    for (const refl::FieldRecord& f : type.fields) {
+        for (u32 i = 0; i < f.count; ++i) {
+            const u8* p = value + f.offset + usize(i) * f.size;
+            cook::String name = prefix;
+            if (!name.empty()) name += '.';
+            name += f.name_str;
+            if (f.count > 1) cook::appendf(name, "[%u]", i);
+            if (f.kind == refl::FieldKind::EntityRef && f.size == sizeof(Entity)) {
+                const EntityId target = editor::doc_entity_id(*reinterpret_cast<const Entity*>(p));
+                if (target != editor::kNoEntity && std::find(dead.begin(), dead.end(), target) != dead.end())
+                    out.push_back(NulledLink{owner, component, name, target});
+            } else if (f.kind == refl::FieldKind::Struct) {
+                if (const refl::TypeRecord* t = refl::find_type(f.type_id)) find_links(*t, p, dead, owner, component, name, out);
+            }
+        }
+    }
+}
+
+// The entity and its subtree (they go together), then every reference to one of them from an
+// entity that stays: those fields become null. Called before the delete.
+void entity_with_subtree(EditorScene& s, EntityId id, Array<EntityId>& out) {
+    out.push_back(id);
+    for (usize i = 0; i < out.size() && out.size() <= s.doc().size(); ++i) {
+        Array<EntityId> kids;
+        s.children_of(out[i], kids);
+        for (EntityId k : kids)
+            if (std::find(out.begin(), out.end(), k) == out.end()) out.push_back(k);
+    }
+}
+
+void collect_nulled_links(EditorScene& s, const Array<EntityId>& dead, Array<NulledLink>& out) {
+    for (const DocEntity& e : s.doc().entities()) {
+        if (std::find(dead.begin(), dead.end(), e.id) != dead.end()) continue;
+        for (const DocComponent& comp : e.components) find_links(*comp.type, static_cast<const u8*>(comp.data()), dead, e.id, comp.type->name, cook::String(), out);
+    }
+}
+
+void write_nulled_links(ToolCall& c, EditorScene& s, const Array<NulledLink>& links) {
+    c.out.key("nulled_links").begin_array();
+    for (const NulledLink& l : links) {
+        const DocEntity* owner = s.doc().find(l.owner);
+        c.out.begin_object().key("entity").num_u(l.owner).key("name").str(owner ? owner->name.view() : StringView());
+        c.out.key("component").str(l.component).key("field").str(l.field.view()).key("was").num_u(l.target).end_object();
+    }
+    c.out.end_array();
 }
 
 bool entity_delete(ToolCall& c) {
     EntityId id = editor::kNoEntity;
     if (!arg_entity(c, "entity", id)) return false;
-    scene(c).destroy_entity(id);
-    c.out.begin_object().key("deleted").num_u(id).end_object();
+    EditorScene& s = scene(c);
+    Array<EntityId> dead;
+    entity_with_subtree(s, id, dead);
+    Array<NulledLink> links;
+    collect_nulled_links(s, dead, links);
+    s.destroy_entity(id);
+    c.out.begin_object().key("deleted").num_u(id);
+    if (dead.size() > 1) {
+        c.out.key("deleted_children").begin_array();
+        for (usize i = 1; i < dead.size(); ++i) c.out.num_u(dead[i]);
+        c.out.end_array();
+    }
+    if (!links.empty()) {
+        write_nulled_links(c, s, links);
+        c.out.key("warning").str("entity references to the deleted entities are now null (nulled_links); set them again or undo with scene_undo");
+    }
+    c.out.end_object();
     return true;
 }
 
@@ -528,6 +655,7 @@ bool component_set(ToolCall& c) {
     const cook::JsonValue value = arg(c, "value");
     if (!value.valid()) return arg_missing(c, "value", "given (an object of fields, or the value at 'path')");
     const DocComponent* current = scene(c).doc().find(id)->find(*t);
+    if (!current) current = scene(c).prefab_base(id, *t);  // inherited from the prefab: becomes an override
     if (!current) return fail(c, "the entity does not have that component: use component_add");
     Value v;
     init_value(v, *t, current->data());
@@ -572,7 +700,26 @@ bool scene_open(ToolCall& c) {
     StringView path;
     if (!arg_string(c, "path", path, true)) return false;
     if (refuse_unsaved(c, "discard them")) return false;
+    // A copy of this file parked by scene_switch would come back stale (and with its edits) on the
+    // next switch: opening re-reads the disk, so it replaces the parked copy; unsaved edits there need force.
+    bool force = false;
+    if (!arg_bool(c, "force", force)) return false;
+    Array<Server::ParkedScene>& parked = c.server.parked_scenes();
+    for (usize i = 0; i < parked.size(); ++i) {
+        if (parked[i].file.rel.view() != path) continue;
+        if (parked[i].dirty && !force) {
+            c.error += "a parked copy of ";
+            c.error += path;
+            c.error += " has unsaved changes (scene_documents): scene_switch to it and scene_save first, or pass force: true to discard them";
+            return false;
+        }
+    }
     if (!open_scene_file(c.server, path, c.error)) return false;
+    for (usize i = 0; i < parked.size(); ++i)
+        if (parked[i].file.rel.view() == c.server.scene_file().rel.view()) {
+            parked.erase(i);
+            break;
+        }
     write_scene_summary(c);
     return true;
 }
@@ -593,9 +740,9 @@ asset::Guid guid_of_file(StringView abs) {
 
 bool scene_save(ToolCall& c) {
     StringView path, name;
-    bool force = false;
+    bool force = false, overwrite = false;
     if (!need_project(c) || !arg_string(c, "path", path, false) || !arg_string(c, "name", name, false) ||
-        !arg_bool(c, "force", force))
+        !arg_bool(c, "force", force) || !arg_bool(c, "overwrite", overwrite))
         return false;
     if (!name.empty() && name.size() >= 64) return fail(c, "argument 'name' must be 1-63 bytes");
     Server::SceneFile& file = c.server.scene_file();
@@ -619,8 +766,9 @@ bool scene_save(ToolCall& c) {
         if (file.rel.empty()) return fail(c, "the scene was never saved: pass 'path' (under assets/)");
         abs = session.project().asset_path(file.rel.view());
         const u64 on_disk = file_content_hash(abs.view());
-        if (file.disk_hash != 0 && on_disk != file.disk_hash && !force)
-            return fail(c, "the file changed on disk since it was opened or saved: scene_open it again, or pass force: true to overwrite");
+        // Another agent saved it meanwhile: merge their edits into ours by entity (tools_team.cpp),
+        // or refuse with the conflicts (naming the entities); overwrite (or force) saves ours over theirs.
+        if (file.disk_hash != 0 && on_disk != file.disk_hash && !force && !overwrite && !merge_scene_from_disk(c, abs.view())) return false;
         if (Result<void> r = session.save_scene(); !r) {
             FixedString<512> msg;
             format_error(r.error(), msg);
@@ -628,7 +776,125 @@ bool scene_save(ToolCall& c) {
         }
     }
     file.disk_hash = file_content_hash(abs.view());
+    file.base.clear();
+    (void)cook::fs::read_text(abs.view(), file.base);
     write_scene_summary(c);
+    return true;
+}
+
+// The scene's first NavMeshSurface3D baked into assets/navmesh/<scene>/nav_<id>.mcnav (the editor's
+// File > Bake navmesh): the surface's `baked` points at it; scene_save keeps that reference.
+bool navmesh_bake(ToolCall& c) {
+    if (!need_project(c)) return false;
+    editor::EditorSession& session = c.server.session();
+    const Result<physics::NavBakeStats3D> r = session.bake_navmesh();
+    if (!r) {
+        FixedString<512> msg;
+        format_error(r.error(), msg);
+        return fail(c, msg.view());
+    }
+    asset::Guid guid;
+    session.scene().world().query<const kit::NavMeshSurface3D>().each([&](Entity, const kit::NavMeshSurface3D& s) {
+        if (guid.is_null()) guid = s.baked.guid;
+    });
+    const editor::ProjectAsset* a = session.project().find(guid);
+    const physics::NavBakeStats3D& st = r.value();
+    c.out.begin_object();
+    c.out.key("asset").str(asset::to_string(guid).view());
+    if (a) {
+        cook::String path("assets/");
+        path += a->path.view();
+        c.out.key("path").str(path.view());
+        cook::String hash;
+        cook::appendf(hash, "%016llx", static_cast<unsigned long long>(file_content_hash(session.project().asset_path(a->path.view()).view())));
+        c.out.key("content_hash").str(hash.view());
+    }
+    c.out.key("tiles_x").num_u(st.tiles_x);
+    c.out.key("tiles_z").num_u(st.tiles_z);
+    c.out.key("layers").num_u(st.layers);
+    c.out.key("triangles").num_u(st.triangles);
+    c.out.key("bytes").num_u(st.bytes);
+    c.out.end_object();
+    return true;
+}
+
+// Every SceneChunk's area merged into one HLOD proxy, assets/hlod/<scene>/chunk_<id>.mchlod, and the chunk's
+// ChunkLod3D pointed at it (M-OPENWORLD A3); scene_save keeps that.
+bool hlod_bake(ToolCall& c) {
+    if (!need_project(c)) return false;
+    kit::HlodBakeSettings3D settings;
+    if (const cook::JsonValue v = arg(c, "min_size"); v.valid()) {
+        if (!v.is_number() || v.as_number() < 0.0 || v.as_number() > 10000.0)
+            return arg_missing(c, "min_size", "a number of metres from 0 to 10000");
+        settings.min_size = static_cast<f32>(v.as_number());
+    }
+    cook::ImpostorSettings impostor;
+    bool with_impostor = false;
+    if (const cook::JsonValue v = arg(c, "impostor"); v.valid()) {
+        if (!v.is_bool()) return arg_missing(c, "impostor", "true or false");
+        with_impostor = v.as_bool();
+    }
+    if (const cook::JsonValue v = arg(c, "texels_per_metre"); v.valid()) {
+        if (!v.is_number() || v.as_number() < 0.25 || v.as_number() > 64.0)
+            return arg_missing(c, "texels_per_metre", "a number from 0.25 to 64");
+        impostor.texels_per_metre = static_cast<f32>(v.as_number());
+    }
+    editor::EntityId only = editor::kNoEntity;
+    if (arg(c, "entity").valid() && !arg_entity(c, "entity", only)) return false;
+    editor::EditorSession& session = c.server.session();
+    const Result<Array<editor::EditorSession::HlodBakeRow>> r = session.bake_hlod(settings, only, with_impostor ? &impostor : nullptr);
+    if (!r) {
+        FixedString<512> msg;
+        format_error(r.error(), msg);
+        return fail(c, msg.view());
+    }
+    c.out.begin_object();
+    c.out.key("chunks").begin_array();
+    for (const editor::EditorSession::HlodBakeRow& row : r.value()) {
+        const kit::HlodBakeStats3D& st = row.stats;
+        c.out.begin_object();
+        c.out.key("entity").num_u(row.chunk);
+        if (!row.proxy.is_null()) {
+            c.out.key("proxy").str(asset::to_string(row.proxy).view());
+            if (const editor::ProjectAsset* a = session.project().find(row.proxy)) {
+                cook::String path("assets/");
+                path += a->path.view();
+                c.out.key("path").str(path.view());
+                cook::String hash;
+                cook::appendf(hash, "%016llx", static_cast<unsigned long long>(file_content_hash(session.project().asset_path(a->path.view()).view())));
+                c.out.key("content_hash").str(hash.view());
+            }
+            c.out.key("bytes").num_u(row.bytes);
+        }
+        c.out.key("meshes").num_u(st.meshes);
+        c.out.key("merged").num_u(st.merged);
+        c.out.key("small").num_u(st.small);
+        c.out.key("skipped").num_u(st.skipped);
+        c.out.key("submeshes").num_u(st.submeshes);
+        c.out.key("triangles").num_u(st.triangles);
+        c.out.key("lod_levels").num_u(st.lod_levels);
+        if (!row.impostor.is_null()) {
+            const cook::ImpostorStats& is = row.impostor_stats;
+            c.out.key("impostor").begin_object();
+            c.out.key("mesh").str(asset::to_string(row.impostor).view());
+            if (const editor::ProjectAsset* a = session.project().find(row.impostor)) {
+                cook::String path("assets/");
+                path += a->path.view();
+                c.out.key("path").str(path.view());
+            }
+            c.out.key("bytes").num_u(row.impostor_bytes);
+            c.out.key("groups").num_u(is.groups);
+            c.out.key("boxes").num_u(is.boxes);
+            c.out.key("cards").num_u(is.cards);
+            c.out.key("quads").num_u(is.quads);
+            c.out.key("untextured").num_u(is.untextured);
+            c.out.key("atlas").begin_array().num_u(is.atlas_width).num_u(is.atlas_height).end_array();
+            c.out.end_object();
+        }
+        c.out.end_object();
+    }
+    c.out.end_array();
+    c.out.end_object();
     return true;
 }
 
@@ -649,22 +915,211 @@ void write_report(JsonWriter& w, const cook::CookReport& r) {
 }
 
 bool cook_run(ToolCall& c) {
-    bool pack = false, adopt = false;
-    if (!need_project(c) || !arg_bool(c, "pack", pack) || !arg_bool(c, "adopt", adopt)) return false;
+    bool pack = false, adopt = false, skip_errors = false;
+    if (!need_project(c) || !arg_bool(c, "pack", pack) || !arg_bool(c, "adopt", adopt) || !arg_bool(c, "skip_errors", skip_errors))
+        return false;
+    Array<cook::String> paths;
+    if (const cook::JsonValue pv = arg(c, "paths"); pv.valid()) {
+        if (!pv.is_array()) return arg_missing(c, "paths", "an array of project-relative asset paths (files or folders under assets/)");
+        for (u32 i = 0; i < pv.size(); ++i) {
+            if (!pv.at(i).is_string() || pv.at(i).as_string().empty())
+                return arg_missing(c, "paths", "an array of non-empty strings (asset files or folders, relative to assets/)");
+            paths.push_back(cook::String(pv.at(i).as_string()));
+        }
+    }
+    u64 max_texture_size = 0;  // 0 = no limit; a bad value (not a power of two from 1 to 16384) is the cook's error
+    if (!arg_uint(c, "max_texture_size", max_texture_size, 1, 0x7FFFFFFF, false)) return false;
+    StringView textures_arg;  // "rgba8" (default) or "bc"; astc is a phone cook (scripts/ship.py), not an editor one
+    if (!arg_string(c, "textures", textures_arg, false)) return false;
+    cook::TextureCompression textures = cook::TextureCompression::None;
+    if (textures_arg == "bc") textures = cook::TextureCompression::Bc;
+    else if (!textures_arg.empty() && textures_arg != "rgba8") return arg_missing(c, "textures", "\"rgba8\" or \"bc\"");
     progress(c.server, c.progress_token, 0, 1);
-    const cook::CookReport& r = c.server.session().cook(pack, adopt);
+    const cook::CookReport& r = c.server.session().cook(pack, adopt, paths.span(), skip_errors, static_cast<u32>(max_texture_size), textures);
     progress(c.server, c.progress_token, 1, 1);
     c.out.begin_object();
     write_report(c.out, r);
+    {  // the size report: cooked bytes by asset type, the five biggest assets, textures cut by max_size / max_texture_size
+        const cook::SizeReport& s = r.sizes;
+        c.out.key("sizes").begin_object();
+        c.out.key("textures").num_u(s.textures);
+        c.out.key("meshes").num_u(s.meshes);
+        c.out.key("audio").num_u(s.audio);
+        c.out.key("scenes").num_u(s.scenes);
+        c.out.key("other").num_u(s.other);
+        c.out.key("total").num_u(s.total());
+        c.out.key("texture_count").num_u(s.texture_count);
+        c.out.key("textures_downscaled").num_u(s.textures_downscaled);
+        c.out.key("largest").begin_array();
+        for (const cook::SizeEntry& e : s.largest) {
+            c.out.begin_object();
+            c.out.key("path").str(e.path.view());
+            c.out.key("bytes").num_u(e.bytes);
+            c.out.end_object();
+        }
+        c.out.end_array();
+        c.out.end_object();
+    }
+    {  // the import summary: one entry per mesh model (cached models report the same numbers; warnings count this run's only)
+        c.out.key("meshes").begin_array();
+        for (const cook::MeshSummary& m : r.meshes) {
+            c.out.begin_object();
+            c.out.key("path").str(m.path.view());
+            c.out.key("triangles").num_u(m.triangles);
+            c.out.key("submeshes").num_u(m.submeshes);
+            c.out.key("materials").num_u(m.materials);
+            c.out.key("joints").num_u(m.joints);
+            c.out.key("clips").num_u(m.clips);
+            c.out.key("lod_levels").num_u(m.lod_levels);
+            c.out.key("warnings").num_u(m.warnings);
+            c.out.end_object();
+        }
+        c.out.end_array();
+    }
+    if (r.subset) {
+        c.out.key("skipped").num_u(r.skipped);
+        c.out.key("subset").boolean(true);
+    }
+    if (skip_errors) {
+        // Every failing file (the diagnostics above are capped), with the first error that names it.
+        c.out.key("failed_files").begin_array();
+        for (const cook::FailedFile& f : r.failed_files) {
+            c.out.begin_object();
+            c.out.key("file").str(f.file.view());
+            if (f.line) c.out.key("line").num_u(f.line);
+            c.out.key("errors").num_u(f.errors);
+            c.out.key("message").str(f.message.view());
+            c.out.end_object();
+        }
+        c.out.end_array();
+    }
     // Output locations, relative to the project folder the server was started with.
     c.out.key("cooked_dir").str("cooked");
-    if (pack) c.out.key("pack").str("assets.mce");
+    c.out.key("pack_written").boolean(r.pack_written);
+    if (r.pack_written) c.out.key("pack").str("assets.mce");
+    else if (pack) c.out.key("pack_note").str(r.subset ? "not rewritten: paths cooks into cooked/ only, a pack must hold the whole project" : "not written: the cook has errors (fix them, or adopt new files, then cook with pack again)");
     c.out.end_object();
     return true;
 }
 
-// Deletes a source file under assets/ with its .mceasset sidecar (the GUID registry entry); the
-// catalog is rescanned. The open scene's own file is refused. The next cook drops its outputs.
+// CREDITS.md without `rel` (under assets/): a row that names only it goes, a row that names several
+// files loses its name (the next one takes the folder when it was the first). False: nothing named it.
+// `row`: the line that named it.
+bool drop_credit(StringView text, StringView rel, cook::String& out, cook::String* row = nullptr) {
+    bool changed = false;
+    for (usize at = 0; at < text.size();) {
+        usize end = text.find('\n', at);
+        const bool last = end == StringView::npos;
+        if (last) end = text.size();
+        const StringView line = text.substr(at, end - at);
+        at = end + 1;
+        auto keep = [&](StringView l) {
+            out += l;
+            if (!last) out += '\n';
+        };
+        const usize cell_end = line.empty() || line[0] != '|' ? StringView::npos : line.find('|', 1);
+        if (cell_end == StringView::npos) {
+            keep(line);
+            continue;
+        }
+        // The first cell's names, resolved like project_check reads them: bare names share the folder before.
+        const StringView cell = line.substr(1, cell_end - 1);
+        Array<cook::String> names;
+        cook::String dir;
+        usize hit = ~usize(0);
+        for (usize t = cell.find('`'); t != StringView::npos; t = cell.find('`', t + 1)) {
+            const usize close = cell.find('`', t + 1);
+            if (close == StringView::npos) break;
+            StringView tok = cell.substr(t + 1, close - t - 1);
+            t = close;
+            cook::String name;
+            if (tok.size() > 7 && tok.substr(0, 7) == "assets/") {
+                name = cook::String(tok.substr(7));
+                const usize slash = name.view().rfind('/');
+                dir = cook::String(slash == StringView::npos ? StringView() : name.view().substr(0, slash + 1));
+            } else {
+                name = dir;
+                name += tok;
+            }
+            if (name.view() == rel) hit = names.size();
+            names.push_back(name);
+        }
+        if (hit == ~usize(0)) {
+            keep(line);
+            continue;
+        }
+        changed = true;
+        if (row) *row = cook::String(line);
+        if (names.size() == 1) continue;  // the row was this file's alone
+        cook::String l("| ");
+        cook::String first_dir;
+        bool first = true;
+        for (usize i = 0; i < names.size(); ++i) {
+            if (i == hit) continue;
+            const StringView n = names[i].view();
+            const usize slash = n.rfind('/');
+            const StringView d = slash == StringView::npos ? StringView() : n.substr(0, slash + 1);
+            if (!first) l += ", ";
+            l += '`';
+            if (first || d != first_dir.view()) {
+                l += "assets/";
+                l += n;
+            } else {
+                l += n.substr(d.size());
+            }
+            l += '`';
+            if (first) first_dir = cook::String(d);
+            first = false;
+        }
+        l += ' ';
+        l += line.substr(cell_end);
+        keep(l.view());
+    }
+    return changed;
+}
+
+// A deleted font's license text beside it: the `*.txt` its CREDITS.md row names in the license cell
+// (library_add writes "SIL OFL 1.1 (`CrimsonPro-OFL.txt`)") when no row left names it, else
+// <family>-OFL.txt when no other font of that family is left.
+cook::String orphan_font_license(const editor::EditorProject& project, StringView rel, StringView row, StringView credits_left) {
+    const cook::String ext = cook::lower_extension(rel);
+    if (ext.view() != ".ttf" && ext.view() != ".otf") return {};
+    const usize slash = rel.rfind('/');
+    const StringView dir = slash == StringView::npos ? StringView() : rel.substr(0, slash + 1);
+    const usize cell = row.empty() ? StringView::npos : row.find('|', 1);
+    for (usize t = cell == StringView::npos ? StringView::npos : row.find('`', cell); t != StringView::npos; t = row.find('`', t + 1)) {
+        const usize close = row.find('`', t + 1);
+        if (close == StringView::npos) break;
+        const StringView name = row.substr(t + 1, close - t - 1);
+        t = close;
+        if (name.find('/') != StringView::npos || cook::lower_extension(name).view() != ".txt") continue;
+        const StringView quoted = row.substr(t - name.size() - 1, name.size() + 2);
+        if (credits_left.find(quoted) != StringView::npos) return {};  // another font's row still names it
+        cook::String lic(dir);
+        lic += name;
+        return cook::fs::exists(project.asset_path(lic.view()).view()) ? lic : cook::String();
+    }
+    const StringView stem = rel.substr(dir.size(), rel.size() - dir.size() - ext.size());
+    const StringView family = stem.substr(0, stem.find('-') == StringView::npos ? stem.size() : stem.find('-'));
+    cook::String lic(dir);
+    lic += family;
+    lic += "-OFL.txt";
+    if (family.empty() || !cook::fs::exists(project.asset_path(lic.view()).view())) return {};
+    Array<cook::String> files;
+    (void)cook::fs::list_files(project.asset_path(dir.empty() ? StringView(".") : dir).view(), files);
+    for (const cook::String& f : files) {
+        const StringView n = f.view();
+        const cook::String fe = cook::lower_extension(n);
+        if (n.find('/') != StringView::npos || (fe.view() != ".ttf" && fe.view() != ".otf")) continue;
+        if (n.size() > family.size() && n.substr(0, family.size()) == family && (n[family.size()] == '-' || n[family.size()] == '.'))
+            return {};  // another weight of the family still needs it
+    }
+    return lic;
+}
+
+// Deletes a source file under assets/ with its .mceasset sidecar (the GUID registry entry), its
+// CREDITS.md row and, for the last font of a family, the license text beside it; the catalog is
+// rescanned. The open scene's own file is refused. The next cook drops its outputs.
 bool asset_delete(ToolCall& c) {
     StringView rel;
     if (!need_project(c) || !arg_string(c, "path", rel, true)) return false;
@@ -681,8 +1136,27 @@ bool asset_delete(ToolCall& c) {
     const bool had_sidecar = cook::fs::exists(sidecar.view());
     if (!cook::fs::remove(abs.view())) return fail(c, "the file could not be deleted");
     if (had_sidecar) cook::fs::remove(sidecar.view());
+    const cook::String credits_path = cook::path_join(project.root(), "CREDITS.md");
+    cook::String credits, rest, row;
+    bool credited = cook::fs::read_text(credits_path.view(), credits) && drop_credit(credits.view(), rel, rest, &row);
+    cook::String license = orphan_font_license(project, rel, row.view(), credited ? rest.view() : credits.view());
+    if (!license.empty() && cook::fs::remove(project.asset_path(license.view()).view())) {
+        cook::String lic_sidecar = project.asset_path(license.view());
+        lic_sidecar += ".mceasset";
+        cook::fs::remove(lic_sidecar.view());
+    } else {
+        license = cook::String();
+    }
+    if (credited && !license.empty()) {
+        cook::String again;
+        if (drop_credit(rest.view(), license.view(), again)) rest = again;
+    }
+    if (credited && !cook::fs::write_file_atomic(credits_path.view(), Span<const byte>(reinterpret_cast<const byte*>(rest.c_str()), rest.size())))
+        credited = false;
     project.rescan();
-    c.out.begin_object().key("deleted").str(rel).key("sidecar").boolean(had_sidecar).end_object();
+    c.out.begin_object().key("deleted").str(rel).key("sidecar").boolean(had_sidecar).key("credit_removed").boolean(credited);
+    if (!license.empty()) c.out.key("license_removed").str(license.view());
+    c.out.end_object();
     return true;
 }
 
@@ -714,7 +1188,6 @@ struct Inspect {
     Array<const refl::TypeRecord*> show;         // components to print (empty: the scene entity's own)
     cook::String json;                           // the "inspect" array
     Span<const Entity> spawned;                  // during the callback
-    bool other_scene = false;                    // the run played another file: no scene ids
 };
 
 const refl::TypeRecord* component_named(StringView name) {
@@ -730,9 +1203,22 @@ bool arg_inspect(ToolCall& c, Inspect& in) {
     if (ids.valid()) {
         if (!ids.is_array()) return arg_missing(c, "inspect.entities", "an array of entity ids or names");
         for (u32 i = 0; i < ids.size(); ++i) {
-            EntityId id = editor::kNoEntity;
-            if (!resolve_entity(c, "inspect.entities", ids.at(i), id)) return false;
-            in.ids.push_back(id);
+            // In the played scene (in.doc): the open one, or the file named by 'scene'.
+            const cook::JsonValue e = ids.at(i);
+            i32 found = -1;
+            if (e.is_integer() && e.as_number() >= 1) {
+                found = in.doc->index_of(static_cast<EntityId>(e.as_number()));
+            } else if (e.is_string()) {
+                for (usize k = 0; k < in.doc->size(); ++k) {
+                    if (in.doc->at(k).name.view() != e.as_string()) continue;
+                    if (found >= 0) return fail(c, "inspect.entities: two entities have that name in the played scene; give its id");
+                    found = static_cast<i32>(k);
+                }
+            } else {
+                return arg_missing(c, "inspect.entities", "entity ids or names");
+            }
+            if (found < 0) return fail(c, "inspect.entities: no entity with that id or name in the played scene");
+            in.ids.push_back(in.doc->at(static_cast<usize>(found)).id);
         }
     }
     const cook::JsonValue comp = v.get("component");
@@ -756,7 +1242,7 @@ bool arg_inspect(ToolCall& c, Inspect& in) {
 // The scene id of a run entity (spawned[i] is scene entity i when the cooked scene has exactly the
 // document's entities, i.e. no prefab instance expanded); kNoEntity for entities the run created.
 EntityId scene_id_of(const Inspect& in, Entity e) {
-    if (e.is_null() || in.other_scene || in.spawned.size() != in.doc->size()) return editor::kNoEntity;
+    if (e.is_null() || in.spawned.size() != in.doc->size()) return editor::kNoEntity;
     for (usize i = 0; i < in.spawned.size(); ++i)
         if (in.spawned[i] == e) return in.doc->entities()[i].id;
     return editor::kNoEntity;
@@ -836,10 +1322,34 @@ void inspect_run(const World& world, Span<const Entity> spawned, void* user) {
     w.end_array().end_object();
 }
 
+}  // namespace
+
 // run_headless's `input`: the text form of an input script (mce/input/script.h), or an array of
 // segments {"from": tick, "to": tick, "actions": {"Move": [1, 0], "Jump": true, "Fire": 1}}.
-bool arg_input(ToolCall& c, input::InputScript& script) {
-    const cook::JsonValue v = arg(c, "input");
+bool arg_input(ToolCall& c, input::InputScript& script) { return input_from(c, arg(c, "input"), script); }
+
+bool arg_convars(ToolCall& c, ConvarArgs& out) {
+    const cook::JsonValue v = arg(c, "convars");
+    if (!v.valid()) return true;
+    if (!v.is_object()) return arg_missing(c, "convars", "an object: convar name -> a number, true/false or a string");
+    for (u32 i = 0; i < v.size(); ++i) {
+        const StringView name = v.key_at(i);
+        bool ok = !name.empty() && name.size() < 64;
+        for (char ch : name) ok = ok && ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '.' || ch == '_');
+        if (!ok) return arg_missing(c, "convars keys", "convar names (letters, digits, '.' and '_'; console_list lists them)");
+        const cook::JsonValue val = v.at(i);
+        cook::String text;
+        if (val.is_bool()) text = val.as_bool() ? "1" : "0";
+        else if (val.is_number()) cook::appendf(text, "%g", val.as_number());
+        else if (val.is_string()) text = val.as_string();
+        else return arg_missing(c, "convars values", "a number, true/false or a string");
+        out.names.push_back(cook::String(name));
+        out.values.push_back(std::move(text));
+    }
+    return true;
+}
+
+bool input_from(ToolCall& c, const cook::JsonValue& v, input::InputScript& script) {
     if (!v.valid()) return true;
     if (v.is_string()) {
         if (Result<void> r = script.parse(v.as_string()); !r) {
@@ -873,11 +1383,21 @@ bool arg_input(ToolCall& c, input::InputScript& script) {
                 x = static_cast<f32>(val.at(0).as_number());
                 y = static_cast<f32>(val.at(1).as_number());
             } else return arg_missing(c, "input[].actions values", "true/false, a number, or [x, y]");
-            if (!script.add(actions.key_at(a), f, t, x, y)) return arg_missing(c, "input[].actions keys", "action names of 1-31 characters");
+            input::ScriptSegment sg;  // a number holds the action whatever it is (0 too), as "Action=0" does
+            sg.from = f;
+            sg.to = t;
+            sg.name.assign(actions.key_at(a));
+            sg.x = x;
+            sg.y = y;
+            sg.held = !(val.is_bool() && !val.as_bool());
+            if (sg.name.truncated() || !script.add(sg))
+                return arg_missing(c, "input[].actions keys", "action names of 1-31 characters");
         }
     }
     return true;
 }
+
+namespace {
 
 bool run_headless_tool(ToolCall& c) {
     u64 ticks = kDefaultTicks;
@@ -886,7 +1406,27 @@ bool run_headless_tool(ToolCall& c) {
         !arg_uint(c, "log_lines", log_lines, 0, kMaxLogLines, false))
         return false;
     input::InputScript script;
-    if (!arg_input(c, script)) return false;
+    ConvarArgs convars;
+    if (!arg_input(c, script) || !arg_convars(c, convars)) return false;
+    // The run happens in this process: set them for the run and put the old values back after.
+    struct Restore {
+        Array<ConVar*> vars;
+        Array<cook::String> old;
+        ~Restore() {
+            for (usize i = 0; i < vars.size(); ++i) (void)vars[i]->set_from_string(old[i].view(), true);
+        }
+    } restore;
+    for (usize i = 0; i < convars.names.size(); ++i) {
+        ConVar* v = ConVar::find(StringId(convars.names[i].view()));
+        if (!v) return fail(c, "argument 'convars': no convar of that name here (console_list lists them)");
+        FixedString<128> was;
+        v->to_string(was);
+        if (was.truncated()) return fail(c, "argument 'convars': that convar's value is too long to put back after the run");
+        if (!v->set_from_string(convars.values[i].view(), true))
+            return fail(c, "argument 'convars': a value its convar does not take");
+        restore.vars.push_back(v);
+        restore.old.push_back(cook::String(was.view()));
+    }
     if (script.last_tick() > ticks)
         MCE_LOG_WARN("run_headless: the input script reaches tick {} but the run is {} ticks", script.last_tick(), ticks);
     // The scene to play: the open one (saved), or another saved scene of the project by path.
@@ -909,13 +1449,25 @@ bool run_headless_tool(ToolCall& c) {
         if (scene(c).dirty()) return fail(c, "the scene has unsaved changes: scene_save first (run_headless plays the cooked file)");
     }
     const bool other_scene = played != file.rel.view();
+    // Entity names and ids in inspect and trace name the played scene's entities.
+    editor::SceneDocument played_doc;
+    if (other_scene) {
+        cook::String derr("scene: ");
+        if (!load_scene_doc(c.server, played, played_doc, derr)) return fail(c, derr.view());
+    }
+    const editor::SceneDocument& doc = other_scene ? played_doc : scene(c).doc();
     Inspect inspect;
-    inspect.doc = &scene(c).doc();
+    inspect.doc = &doc;
     if (!arg_inspect(c, inspect)) return false;
-    if (other_scene && !inspect.ids.empty())
-        return fail(c, "inspect.entities names entities of the open scene; with 'scene' use inspect.component");
-    inspect.other_scene = other_scene;
     const bool inspecting = !inspect.ids.empty() || inspect.filter;
+    Trace trace;
+    if (const cook::JsonValue tv = arg(c, "trace"); tv.valid()) {
+        cook::String terr("trace: ");
+        if (!parse_trace(doc, tv, trace, terr)) return fail(c, terr.view());
+    }
+    SimRun sim;
+    sim.trace = &trace;
+    const RunHooks hooks = sim.hooks();
 
     const u64 since = log::console_last_seq();
     const cook::CookReport& r = c.server.session().cook(false);
@@ -932,7 +1484,8 @@ bool run_headless_tool(ToolCall& c) {
                                                progress(*p->server, p->token, done, total);
                                            } : static_cast<TickProgressFn>(nullptr),
                                            &rp, inspecting ? &inspect_run : nullptr, &inspect,
-                                           script.empty() ? nullptr : &script, c.server.session().project().base_roots());
+                                           script.empty() ? nullptr : &script, c.server.session().project().base_roots(),
+                                           trace.active() ? &hooks : nullptr);
     Array<log::ConsoleLine> lines;
     read_log(since, lines);
     if (!run) {
@@ -966,7 +1519,13 @@ bool run_headless_tool(ToolCall& c) {
     c.out.key("log").begin_object().key("warnings").num_u(warnings).key("errors").num_u(errors).key("tail");
     write_log_lines(c.out, lines.span(), static_cast<usize>(log_lines));
     c.out.end_object();
+    write_script_errors(c.out, h);
+    write_script_profile(c.out, h);
     if (inspecting) c.out.key("inspect").raw(inspect.json.view());
+    if (trace.active()) {
+        c.out.key("trace");
+        trace.write(c.out);
+    }
     c.out.end_object();
     return true;
 }
@@ -1081,21 +1640,26 @@ const ToolDef kTools[] = {
      scene_list_entities},
     {"scene_get_entity",
      "One entity (by id, or by name when unique) with its component values in .mcscene form (fields at their "
-     "default are omitted; entity references are \"$<id>\"). Ids are saved in the file and survive scene_open.",
+     "default are omitted; entity references are \"$<id>\"; a value you write may also name the entity). Ids are saved in the file and survive scene_open.",
      kEntityArg, scene_get_entity},
     {"asset_list", "Assets of the project (GUID registry): guid as \"guid:<uuid>\", path under assets/, type.",
      R"({"type":"object","properties":{"type":{"type":"string","description":"Texture, Font, Sfx, Scene, Mesh, Material, ..."}}})",
      asset_list},
     {"asset_set_import_settings",
-     "Replace an asset's importer settings in its .mceasset sidecar (texture: {\"srgb\": bool, \"mips\": bool}; a normal map or LUT needs srgb false). Keys are validated by the next cook_run.",
+     "Replace an asset's importer settings in its .mceasset sidecar (texture: {\"srgb\": bool, \"mips\": bool, \"max_size\": 1024} where max_size is a power of two that halves a bigger image before its mips, to shrink the pack; \"compress\": \"none\"|\"auto\"|\"bc7\"|\"bc5\"|\"bc4\"|\"bc1\"|\"astc\" picks the block format under a cook with textures \"bc\" (none keeps RGBA8: pixel art, LUTs; auto picks by content); a normal map or LUT needs srgb false; video (.mpg): {\"audio\": bool, \"normalize\": bool}). Keys are validated by the next cook_run.",
      R"({"type":"object","properties":{"path":{"type":"string","description":"Path under assets/, e.g. textures/rock_n.png"},"guid":{"type":"string","description":"\"guid:<uuid>\" instead of path"},"settings":{"type":"object"}},"required":["settings"]})",
      asset_set_import_settings},
     {"entity_create",
      "Create an entity (with a LocalTransform unless transform is false) and optionally components, e.g. "
-     "{\"Sprite\": {\"texture\": \"guid:...\", \"size\": [1, 1]}}. Returns its id.",
-     R"({"type":"object","properties":{"name":{"type":"string"},"transform":{"type":"boolean","default":true},"at":{"type":"integer","description":"Index in the hierarchy; default: the end"},"components":{"type":"object","description":"Type name -> object of fields"}},"required":["name"]})",
+     "{\"Sprite\": {\"texture\": \"guid:...\", \"size\": [1, 1]}}. With 'prefab', an instance of that .mcprefab whose "
+     "'components' override the prefab root's fields (LocalTransform places it). An entity reference field takes "
+     "\"$<id>\", the entity's unique name, or null. Returns its id.",
+     R"({"type":"object","properties":{"name":{"type":"string"},"prefab":{"type":"string","description":"\"guid:<uuid>\" of a .mcprefab: place an instance; components then override the prefab root's fields"},"transform":{"type":"boolean","default":true},"at":{"type":"integer","description":"Index in the hierarchy; default: the end"},"components":{"type":"object","description":"Type name -> object of fields"}},"required":["name"]})",
      entity_create},
-    {"entity_delete", "Delete an entity (references to it become null).", kEntityArg, entity_delete},
+    {"entity_delete",
+     "Delete an entity and its children. Entity references to them from other entities become null: the result "
+     "lists each as nulled_links (owning entity, component, field) so you can set them again or scene_undo.",
+     kEntityArg, entity_delete},
     {"scene_clear", "Delete every entity of the open scene (one undo step): re-author a scene keeping its GUID and path.", kNoArgs, scene_clear},
     {"entity_duplicate", "Duplicate an entity right after itself. Returns the new id(s).", kEntityArg, entity_duplicate},
     {"component_add", "Add a component (default values, or patched with 'value': an object of fields).",
@@ -1106,33 +1670,81 @@ const ToolDef kTools[] = {
      component_remove},
     {"component_set",
      "Change a component. Without 'path', 'value' is an object of fields to change. With a property path "
-     "(\"position\", \"position.x\", \"shape.half\", \"items[2]\"), 'value' is that property's value. Type errors "
-     "name the expected type.",
+     "(\"position\", \"position.x\", \"shape.half\", \"items[2]\"), 'value' is that property's value. An entity "
+     "reference takes \"$<id>\", the entity's unique name, or null. Type errors name the expected type.",
      R"({"type":"object","properties":{"entity":{"type":["integer","string"],"description":"Entity id, or its name when unique"},"component":{"type":"string"},"path":{"type":"string"},"value":{}},"required":["entity","component","value"]})",
      component_set},
     {"scene_new", "Start a new, empty, unsaved scene (refuses to drop unsaved changes unless force).",
      R"({"type":"object","properties":{"name":{"type":"string"},"force":{"type":"boolean"}},"required":["name"]})", scene_new},
-    {"scene_open", "Open a .mcscene by its path under assets/ (refuses to drop unsaved changes unless force).",
+    {"scene_open",
+     "Open a .mcscene, or a .mcprefab to edit the prefab itself (entity 0 is its root), by its path under assets/. "
+     "Always re-reads the file from disk (also when it is already open), so it shows what other agents saved; it refuses "
+     "to drop unsaved changes unless force.",
      R"({"type":"object","properties":{"path":{"type":"string","description":"e.g. scenes/demo.mcscene"},"force":{"type":"boolean"}},"required":["path"]})",
      scene_open},
     {"scene_save",
      "Save the scene (atomic write; entity ids are saved with it). With 'path' (under assets/): save as, with a "
-     "fresh GUID for a new file. 'name' renames the scene. Refuses to overwrite a file that changed on disk since "
-     "it was opened, or another existing file, unless force (an overwritten file keeps its GUID).",
-     R"({"type":"object","properties":{"path":{"type":"string"},"name":{"type":"string","description":"New scene name"},"force":{"type":"boolean"}}})", scene_save},
+     "fresh GUID for a new file. 'name' renames the scene. When another agent saved the file since it was opened, "
+     "their edits are merged in entity by entity (their new entities are kept); edits to the same component of an "
+     "entity conflict and nothing is written unless resolve picks a side. When the file cannot be merged the error "
+     "names the entities on disk your copy lacks: scene_open with force reloads it, or overwrite: true saves yours "
+     "over it. Refuses to overwrite another existing file unless force (an overwritten "
+     "file keeps its GUID; force skips the merge). A path ending in .mcprefab saves the document as a prefab "
+     "(entity 0 is the root; prefab_create_from makes one from an entity).",
+     R"({"type":"object","properties":{"path":{"type":"string"},"name":{"type":"string","description":"New scene name"},"force":{"type":"boolean"},)"
+     R"("overwrite":{"type":"boolean","description":"Save over the file even if another agent changed it; their edits are lost"},)"
+     R"("resolve":{"type":"string","enum":["ours","theirs"],"description":"How merge conflicts are settled"}}})", scene_save},
+    {"navmesh_bake",
+     "Bake the scene's first NavMeshSurface3D into assets/navmesh/<scene>/nav_<entity id>.mcnav from the colliders "
+     "(and, with include_meshes, the meshes) on its layer_mask, with its NavArea3D volumes and NavLink3D links, and "
+     "point the surface's 'baked' at it (scene_save keeps that). Re-baking overwrites the same file and GUID. Returns "
+     "the asset, its content_hash (the same scene bakes byte-identical), the tile grid, layers, input triangles and "
+     "bytes. Without a baked asset the surface is baked when the scene starts.",
+     kNoArgs, navmesh_bake},
+    {"hlod_bake",
+     "Bake an HLOD proxy for every SceneChunk of the open scene (or only `entity`): the area scene's visible rigid "
+     "MeshRefs with opaque or masked materials merged into one mesh per material (each source's LOD levels kept), "
+     "positions relative to the chunk entity, written to assets/hlod/<scene>/chunk_<entity id>.mchlod; the chunk's "
+     "ChunkLod3D `proxy` points at it (the component is added when missing; scene_save keeps it). The proxy draws "
+     "while the area is not loaded. Meshes smaller than min_size metres (default 1) are left out. Re-baking keeps the "
+     "file and GUID; the same scene bakes byte-identical (content_hash). Returns per chunk the mesh counts (merged, "
+     "small, skipped), submeshes, triangles and LOD levels. impostor: also bake the far stand-in (a box per root "
+     "entity with orthographic albedo captures on its sides and top, cross cards for tall thin groups such as trees) "
+     "into chunk_<entity id>_far.png + _far.mchlod and point ChunkLod3D `impostor` at it; the row then has an "
+     "impostor object (groups, boxes, cards, quads, untextured, atlas size).",
+     R"j({"type":"object","properties":{"entity":{"description":"a SceneChunk entity id or name; default every chunk"},)j"
+     R"j("min_size":{"type":"number","description":"metres; smaller meshes are left out (default 1)"},)j"
+     R"j("impostor":{"type":"boolean","description":"also bake the impostor (default false)"},)j"
+     R"j("texels_per_metre":{"type":"number","description":"impostor capture resolution, 0.25..64 (default 4)"}},"additionalProperties":false})j",
+     hlod_bake},
     {"scene_undo", "Undo the last scene edit (one tools/call is one step; editor edits share the history).", kNoArgs,
      scene_undo},
     {"scene_redo", "Redo the last undone scene edit.", kNoArgs, scene_redo},
     {"cook_run",
      "Cook the project (incremental) into <project>/cooked. pack: also write <project>/assets.mce (a host built "
-     "from the project plays its own build-tree pack unless started with -pack <that file or the cooked dir>). "
-     "adopt: give new source files (a PNG, WAV or TTF added under assets/ with no .mceasset sidecar) a sidecar "
-     "with a fresh GUID instead of a cook error. Returns counts, diagnostics with file:line and the output paths "
-     "(relative to the project folder).",
-     R"({"type":"object","properties":{"pack":{"type":"boolean","default":false},"adopt":{"type":"boolean","default":false}}})",
+     "from the project plays its own build-tree pack unless started with -pack <that file or the cooked dir>; `mce "
+     "play` and `mce headless` run build/project/assets.mce, which only `mce build` refreshes). "
+     "adopt: give new source files (a PNG, WAV, TTF or .luau added under assets/ with no .mceasset sidecar) a sidecar "
+     "with a fresh GUID instead of a cook error (the error for such a file says to call this with adopt: true). "
+     "paths: project-relative asset files or folders under assets/ (e.g. [\"scenes/level_02.mcscene\", \"textures/\"]); "
+     "cook only those and what they depend on, check nothing else, and leave the rest as it was; it cooks into "
+     "cooked/ only and never rewrites the pack (a pack must hold the whole project), so pack is ignored with paths; "
+     "an entry that matches no asset is an error. skip_errors: also return failed_files, every file that "
+     "could not be cooked with its first error (assets that depend on a failed one are blocked); the rest still "
+     "cooks, as it does without skip_errors, but the pack is written only by a run with no errors. A scene "
+     "component or field the loaded module does not know fails the cook: rebuild the module (module_build, or `mce "
+     "build`) and restart the server if it was not started with --module. max_texture_size: cap the largest side of "
+     "PNG/JPG textures at this many pixels (a power of two, 1..16384; default no limit) so the pack shrinks: bigger "
+     "ones are box-halved before their mips, a sidecar \"max_size\" (asset_set_import_settings) smaller than it wins; "
+     "changing it re-cooks the textures. textures: \"rgba8\" (default) or \"bc\" to store color textures as BC7/BC5/BC4/BC1 blocks (about a quarter of the size; desktop packs only, phones and the web need their own cook) per the sidecar \"compress\" key; switching it re-cooks everything. Returns counts, diagnostics with "
+     "file:line, the output paths (relative to the project folder) and sizes: cooked bytes by type (textures, meshes, "
+     "audio, scenes, other), the five largest assets, and how many textures the cap downscaled; meshes: one entry per 3D model "
+     "(path, triangles, submeshes, materials, joints, clips, lod_levels, warnings; the numbers are read from the cooked file, so a cached model reports them too, but warnings counts this run's only).",
+     R"({"type":"object","properties":{"pack":{"type":"boolean","default":false},"adopt":{"type":"boolean","default":false},"paths":{"type":"array","items":{"type":"string"}},"skip_errors":{"type":"boolean","default":false},"max_texture_size":{"type":"integer","minimum":1,"maximum":16384,"description":"Cap on a PNG/JPG texture's largest side, a power of two; default no limit"},"textures":{"type":"string","enum":["rgba8","bc"],"default":"rgba8","description":"Texture storage: rgba8, or bc for BC7/BC5/BC4/BC1 blocks in desktop packs"}}})",
      cook_run},
     {"cook_errors", "Diagnostics of the last cook (file, line, col, stage, message).", kNoArgs, cook_errors},
-    {"asset_delete", "Delete a source file under assets/ together with its .mceasset sidecar (not the open scene). The catalog is rescanned.",
+    {"asset_delete", "Delete a source file under assets/ together with its .mceasset sidecar and its CREDITS.md row (a font's "
+                     "license text too when no other font of its family is left; not the open scene). The catalog is rescanned.",
      R"({"type":"object","properties":{"path":{"type":"string","description":"Path under assets/, e.g. scenes/try2.mcscene"}},"required":["path"]})",
      asset_delete},
     {"run_headless",
@@ -1143,8 +1755,9 @@ const ToolDef kTools[] = {
      "them from InputState (\"Move\" [x,y], \"Jump\", \"Fire\", \"Pause\", \"Confirm\", \"Cancel\" and any "
      "game-defined action name); a press is a one-tick segment, a hold a range. inspect: after the last tick, report the "
      "live component values (Transient runtime fields included) of scene entities by id and/or of every entity with a "
-     "component (at most 64); show picks the components to print.",
-     R"json({"type":"object","properties":{"scene":{"type":"string","description":"Play this saved scene (path under assets/) instead of the open one; inspect then takes 'component' only"},"ticks":{"type":"integer","minimum":1,"maximum":36000,"default":300},"log_lines":{"type":"integer","minimum":0,"maximum":200,"default":20},"input":{"description":"Either a script string, one segment per line: \"<from>[-<to>] Action[=value] ...\" (e.g. \"10-70 Move=1,0 Jump\\n100 Fire\"), or an array of segments","type":["string","array"],"items":{"type":"object","properties":{"from":{"type":"integer","minimum":1,"description":"First tick (1-based)"},"to":{"type":"integer","description":"Last tick, inclusive (default: from)"},"actions":{"type":"object","description":"Action name -> true, a number, or [x, y]","additionalProperties":{"type":["boolean","number","array"]}}},"required":["from","actions"]}},"inspect":{"type":"object","properties":{"entities":{"type":"array","items":{"type":["integer","string"]},"description":"Scene entity ids or names"},"component":{"type":"string","description":"Every live entity with this component (also ones the run spawned)"},"show":{"type":"array","items":{"type":"string"},"description":"Components to print (default: the entity's scene components, or the filter component + LocalTransform)"}}}}})json",
+     "component (at most 64); show picks the components to print. trace: component fields of scene entities every N ticks, "
+     "as series (how a value moved over the run, not only where it ended).",
+     R"json({"type":"object","properties":{"scene":{"type":"string","description":"Play this saved scene (path under assets/) instead of the open one; inspect then takes 'component' only"},"ticks":{"type":"integer","minimum":1,"maximum":36000,"default":300},"log_lines":{"type":"integer","minimum":0,"maximum":200,"default":20},"convars":{"type":"object","description":"Console variables for this run, name -> value (e.g. {\"lc.quality\": 0}); put back after it"},"input":{"description":"Either a script string, one segment per line: \"<from>[-<to>] Action[=value] ...\" (e.g. \"10-70 Move=1,0 Jump\\n100 Fire\"), or an array of segments","type":["string","array"],"items":{"type":"object","properties":{"from":{"type":"integer","minimum":1,"description":"First tick (1-based)"},"to":{"type":"integer","description":"Last tick, inclusive (default: from)"},"actions":{"type":"object","description":"Action name -> true, a number, or [x, y]","additionalProperties":{"type":["boolean","number","array"]}}},"required":["from","actions"]}},"inspect":{"type":"object","properties":{"entities":{"type":"array","items":{"type":["integer","string"]},"description":"Scene entity ids or names"},"component":{"type":"string","description":"Every live entity with this component (also ones the run spawned)"},"show":{"type":"array","items":{"type":"string"},"description":"Components to print (default: the entity's scene components, or the filter component + LocalTransform)"}}},"trace":{"type":"object","description":"Sample fields during the run: {\"every\": ticks (10), \"fields\": [{\"entity\": id or name, \"field\": \"LocalTransform.position.x\"}]} (at most 16 fields, 1000 rows)"}}})json",
      run_headless_tool},
     {"console_list", "List console variables (type, value, flags, help) and console functions. Optional name prefix.",
      R"({"type":"object","properties":{"prefix":{"type":"string"}}})", console_list},
@@ -1156,13 +1769,30 @@ const ToolDef kTools[] = {
 
 }  // namespace
 
-Span<const ToolDef> tool_table() { return Span<const ToolDef>(kTools, sizeof(kTools) / sizeof(kTools[0])); }
+Span<const ToolDef> tool_table() {
+    static const Array<ToolDef> all = [] {
+        Array<ToolDef> a;
+        for (const ToolDef& t : kTools) a.push_back(t);
+        for (Span<const ToolDef> group :
+             {agent_tool_table(), asset_tool_table(), prefab_tool_table(), project_tool_table(), ui_tool_table(),
+              terrain_tool_table(), roads_tool_table(), procgen_tool_table(), timeline_tool_table(), bt_tool_table(),
+              debugview_tool_table(), thumb_tool_table(), script_tool_table(), skeleton2d_tool_table(),
+              import_tool_table(), views_tool_table(), layout_tool_table(), hierarchy_tool_table()})
+            for (const ToolDef& t : group) a.push_back(t);
+        return a;
+    }();
+    return all.span();
+}
 
 const ToolDef* find_tool(StringView name) {
-    for (const ToolDef& t : kTools)
+    for (const ToolDef& t : tool_table())
         if (name == t.name) return &t;
     return nullptr;
 }
+
+bool tool_arg_entity(ToolCall& c, const char* name, editor::EntityId& out) { return arg_entity(c, name, out); }
+
+bool tool_arg_component(ToolCall& c, const char* name, const refl::TypeRecord*& out) { return arg_component(c, name, out); }
 
 bool open_scene_file(Server& server, StringView rel, cook::String& err) {
     cook::String abs;
@@ -1180,7 +1810,9 @@ bool open_scene_file(Server& server, StringView rel, cook::String& err) {
         append_diags(err, session.scene_diags(), 10);
         return false;
     }
-    server.scene_file() = Server::SceneFile{cook::String(rel), file_content_hash(abs.view())};
+    cook::String base;
+    (void)cook::fs::read_text(abs.view(), base);
+    server.scene_file() = Server::SceneFile{cook::String(rel), file_content_hash(abs.view()), static_cast<cook::String&&>(base)};
     return true;
 }
 
@@ -1197,6 +1829,7 @@ void list_resources(JsonWriter& w) {
         {"mce://scene/current", "scene", "The open scene as .mcscene text (the in-memory document, saved or not)", "application/json"},
         {"mce://log", "log", "The last console/log lines", "text/plain"},
         {"mce://refl/schema", "schema", "Every reflected component type, described as refl_describe_component does", "application/json"},
+        {"mce://assets/schema", "asset-schema", "Every JSON source asset type, described as asset_schema does", "application/json"},
     };
     for (const Res& r : kResources)
         w.begin_object().key("uri").str(r.uri).key("name").str(r.name).key("description").str(r.description).key("mimeType").str(r.mime).end_object();
@@ -1218,13 +1851,16 @@ bool read_resource(Server& server, StringView uri, JsonWriter& w) {
             text += lines[i].text.view();
             text += '\n';
         }
+    } else if (uri == "mce://assets/schema") {
+        JsonWriter s(text);
+        write_asset_schemas(s);
     } else if (uri == "mce://refl/schema") {
         JsonWriter s(text);
         s.begin_object().key("components").begin_array();
         for (const refl::TypeRecord* t : refl::all())
             if (t->is_component()) describe_type(s, *t);
         s.end_array().end_object();
-    } else {
+    } else if (!docs_read_resource(server, uri, text, mime)) {
         return false;
     }
     w.begin_object().key("contents").begin_array();

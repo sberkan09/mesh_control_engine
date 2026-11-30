@@ -23,11 +23,73 @@ void pan_gains(f32 gain, f32 pan, bool stereo, f32& l, f32& r) {
     }
 }
 
+// Bus filters (M-AUDIO2 3) glide toward a new cutoff one step per kGlideFrames of the mixer clock,
+// an octave per 512 frames, and refresh their coefficients at each step. An off band glides to its
+// open end (above or below anything audible) and is bypassed once there.
+constexpr u32 kGlideFrames = 32;
+constexpr f32 kGlideStep = 1.0442737824274138f;  // 2^(1/16)
+
+void glide_step(BusFilterRT& f, BiquadDesc::Type type, f32 open) {
+    const f32 goal = f.target_hz > 0.f ? f.target_hz : open;
+    const f32 ratio = goal / f.cur_hz;
+    if (ratio > kGlideStep) f.cur_hz *= kGlideStep;
+    else if (ratio < 1.f / kGlideStep) f.cur_hz /= kGlideStep;
+    else f.cur_hz = goal;
+    if (f.target_hz <= 0.f && f.cur_hz == open) {
+        f.q.on = false;
+        return;
+    }
+    if (!f.q.on) {
+        f.q.rest();
+        f.fade_in = 1;  // fade it in over the dry signal
+    }
+    f.q.tune(f.cur_hz, type == BiquadDesc::Type::HighPass);
+    f.q.on = true;
+}
+
+// Runs one bus filter over `frames` frames that start on mixer frame `clock`.
+void run_filter(BusFilterRT& f, BiquadDesc::Type type, f32 open, f32* buf, u32 frames, u64 clock) {
+    u32 i = 0;
+    while (i < frames) {
+        const f32 goal = f.target_hz > 0.f ? f.target_hz : open;
+        const bool gliding = f.cur_hz != goal;
+        const u32 phase = static_cast<u32>((clock + i) % kGlideFrames);
+        if (gliding && phase == 0) glide_step(f, type, open);
+        u32 seg = frames - i;
+        if (f.cur_hz != goal && kGlideFrames - phase < seg) seg = kGlideFrames - phase;  // to the next step
+        f32* p = buf + i * kChannels;
+        if (f.fade_in != 0) {
+            // A band that was bypassed starts at rest, which would click against the running signal:
+            // crossfade from dry over its first kGlideFrames frames.
+            f32 dry[kGlideFrames * kChannels];
+            const u32 m = seg < kGlideFrames ? seg : kGlideFrames;
+            std::memcpy(dry, p, sizeof(f32) * m * kChannels);
+            if (f.fade_in == 1 && type == BiquadDesc::Type::LowPass) f.q.prime(p);
+            f.q.process(p, seg);
+            for (u32 j = 0; j < m && f.fade_in != 0; ++j) {
+                const f32 t = static_cast<f32>(f.fade_in) / static_cast<f32>(kGlideFrames + 1);
+                p[j * 2] = dry[j * 2] + (p[j * 2] - dry[j * 2]) * t;
+                p[j * 2 + 1] = dry[j * 2 + 1] + (p[j * 2 + 1] - dry[j * 2 + 1]) * t;
+                f.fade_in = f.fade_in == kGlideFrames ? 0 : f.fade_in + 1;
+            }
+        } else {
+            f.q.process(p, seg);
+        }
+        i += seg;
+    }
+}
+
 }  // namespace
 
 Mixer::Mixer(RingBuffer<AudioCommand>& commands, RingBuffer<AudioReply>& replies, StreamRing* const* streams)
     : commands_(commands), replies_(replies), streams_(streams) {
     std::memset(bus_buf_, 0, sizeof(bus_buf_));
+    std::memset(reverb_buf_, 0, sizeof(reverb_buf_));
+    for (BusRT& b : bus_) {
+        b.highpass.cur_hz = kHighpassOpen;
+        b.lowpass.cur_hz = kLowpassOpen;
+        b.trim.cur = b.trim.target = 1.f;
+    }
 }
 
 // ---------------------------------------------------------------------------- commands
@@ -48,6 +110,12 @@ void Mixer::process_commands() {
                     set_targets(*v, v->start > mix_sample_ ? 0 : kRampFrames);
                 }
                 break;
+            case CmdType::VoiceLowpass:
+                if (VoiceRT* v = find_voice(c.index, c.voice.generation)) v->lowpass.target_hz = c.voice.gain;
+                break;
+            case CmdType::VoicePitch:
+                if (VoiceRT* v = find_voice(c.index, c.voice.generation); v && clips_[v->clip].stream < 0) v->step = rate_step(c.voice.rate);
+                break;
             case CmdType::BusParent:
                 if (c.index > 0 && c.index < kBusCount && c.bus < c.index) bus_[c.index].parent = c.bus;
                 break;
@@ -56,6 +124,33 @@ void Mixer::process_commands() {
                     bus_[c.index].eq[c.flags & 0x7f].set(c.eq.coeffs, (c.flags & 0x80) == 0);
                 break;
             case CmdType::Limiter: limiter_.configure(c.flags != 0, c.voice.gain, c.voice.pan); break;
+            case CmdType::BusFilter:
+                if (c.index < kBusCount) {
+                    bus_[c.index].lowpass.target_hz = c.voice.gain;
+                    bus_[c.index].highpass.target_hz = c.voice.pan;
+                }
+                break;
+            case CmdType::BusSend:
+                if (c.index > 0 && c.index < kBusCount && c.flags < kReverbUnits) bus_[c.index].send[c.flags].set(c.voice.gain);
+                break;
+            case CmdType::BusTrim:
+                if (c.index < kBusCount) bus_[c.index].trim.set(c.voice.gain);
+                break;
+            case CmdType::BusDuck:
+                if (c.index > Bus_Master && c.index < Bus_User0 && c.bus > Bus_Master && c.bus < kBusCount && c.bus != c.index) {
+                    DuckRT& d = duck_[c.index];
+                    d.on = c.flags != 0;
+                    d.key = c.bus;
+                    d.threshold = c.duck.threshold;
+                    d.depth = c.duck.depth;
+                    d.attack = c.duck.attack;
+                    d.release = c.duck.release;
+                }
+                break;
+            case CmdType::Reverb:
+                if (c.index < kReverbUnits)
+                    reverb_[c.index].configure(c.flags != 0, c.reverb.feedback, c.reverb.damp, c.reverb.wet1, c.reverb.wet2);
+                break;
             case CmdType::BusGain:
                 if (c.index < kBusCount) {
                     BusRT& b = bus_[c.index];
@@ -140,6 +235,7 @@ void Mixer::cmd_play(const AudioCommand& c) {
     nv.handle_index = c.index;
     nv.handle_gen = c.voice.generation;
     nv.clip = c.voice.clip;
+    nv.step = rate_step(c.voice.rate);
     nv.gain = c.voice.gain;
     nv.pan = c.voice.pan;
     nv.priority = c.priority;
@@ -158,7 +254,9 @@ void Mixer::cmd_play(const AudioCommand& c) {
         nv.start = c.voice.start_sample;
     } else if (c.voice.start_sample != 0 && clips_[nv.clip].stream < 0) {
         const ClipRT& clip = clips_[nv.clip];
-        const u64 late = mix_sample_ - c.voice.start_sample;
+        // Source frames already played: output frames late, times the rate (16.16 to keep it in 64 bits).
+        const u64 late = nv.step == kUnitStep ? mix_sample_ - c.voice.start_sample
+                                              : ((mix_sample_ - c.voice.start_sample) * (nv.step >> 16)) >> 16;
         if (late < clip.frame_count) {
             nv.pos = late;
         } else if (nv.loop) {
@@ -248,7 +346,9 @@ void Mixer::advance_virtual(VoiceRT& v, u32 frames) {
         frames -= static_cast<u32>(wait);
     }
     v.start = 0;
-    v.pos += frames;
+    const u64 moved = static_cast<u64>(v.frac) + static_cast<u64>(frames) * v.step;
+    v.pos += moved >> 32;
+    v.frac = static_cast<u32>(moved);
     if (clip.stream >= 0) {
         u64 f;
         if (!StreamRing::map_frame(streams_[clip.stream]->source, v.loop, v.pos, f)) {
@@ -291,11 +391,18 @@ void Mixer::mix_voice(VoiceRT& v, f32* dst, u32 frames) {
                 sl = sr = 0.f;  // underrun: silence, keep the timeline
                 if (v.pos % kStreamPageFrames == 0 || i == 0) ++underruns_;
             }
-        } else if (clip.channels == 2) {
-            sl = clip.frames[v.pos * 2];
-            sr = clip.frames[v.pos * 2 + 1];
+        } else if (v.frac == 0) {  // on a frame: the sample itself (every voice at pitch 1)
+            sl = clip.frames[v.pos * clip.channels];
+            sr = clip.frames[v.pos * clip.channels + clip.channels - 1];
         } else {
-            sl = sr = clip.frames[v.pos];
+            // Between two frames: linear interpolation. Past the end the next frame is the loop
+            // start, or the last frame held for a one-shot.
+            const u64 next = v.pos + 1 < clip.frame_count ? v.pos + 1 : (v.loop ? clip.loop_start : v.pos);
+            const f32 t = static_cast<f32>(v.frac) * (1.f / 4294967296.f);
+            const f32* a = clip.frames + v.pos * clip.channels;
+            const f32* b = clip.frames + next * clip.channels;
+            sl = a[0] + (b[0] - a[0]) * t;
+            sr = a[clip.channels - 1] + (b[clip.channels - 1] - a[clip.channels - 1]) * t;
         }
         dst[i * 2] += sl * v.cur_l;
         dst[i * 2 + 1] += sr * v.cur_r;
@@ -312,20 +419,29 @@ void Mixer::mix_voice(VoiceRT& v, f32* dst, u32 frames) {
             }
         }
 
-        ++v.pos;
         if (ring) {
+            ++v.pos;
             if (v.pos % kStreamPageFrames == 0) ring->consumed.store(v.pos / kStreamPageFrames, std::memory_order_release);
             u64 f;
             if (!StreamRing::map_frame(ring->source, v.loop, v.pos, f)) {
                 end_voice(v);
                 return;
             }
-        } else if (v.pos >= clip.frame_count) {
-            if (!v.loop || clip.loop_start >= clip.frame_count) {
-                end_voice(v);
-                return;
+        } else {
+            if (v.step == kUnitStep) {
+                ++v.pos;
+            } else {
+                const u64 moved = static_cast<u64>(v.frac) + v.step;
+                v.pos += moved >> 32;
+                v.frac = static_cast<u32>(moved);
             }
-            v.pos = clip.loop_start;
+            if (v.pos >= clip.frame_count) {
+                if (!v.loop || clip.loop_start >= clip.frame_count) {
+                    end_voice(v);
+                    return;
+                }
+                v.pos = clip.loop_start + (v.pos - clip.frame_count) % (clip.frame_count - clip.loop_start);
+            }
         }
     }
 }
@@ -354,11 +470,12 @@ void Mixer::render(f32* out, u32 frames) {
     while (done < frames) {
         const u32 n = frames - done < kBlockFrames ? frames - done : kBlockFrames;
         for (f32* b : bus_buf_) std::memset(b, 0, sizeof(f32) * n * kChannels);
+        for (f32* b : reverb_buf_) std::memset(b, 0, sizeof(f32) * n * kChannels);
 
         for (VoiceRT& v : real_)
-            if (v.active) mix_voice(v, bus_buf_[v.bus], n);
+            if (v.active) mix_to_bus(v, n);
         for (VoiceRT& v : tails_)
-            if (v.active) mix_voice(v, bus_buf_[v.bus], n);
+            if (v.active) mix_to_bus(v, n);
         for (VoiceRT& v : virtual_)
             if (v.active) advance_virtual(v, n);
         promote_virtual();
@@ -367,15 +484,22 @@ void Mixer::render(f32* out, u32 frames) {
         // descending pass, then Music/SFX/UI into Master in ascending order — the same summation
         // order as the MVP's fixed four-bus mix. Each bus is EQ'd after its children arrive.
         for (u32 b = kBusCount - 1; b >= Bus_User0; --b) fold_bus(b, n);
+        // Every bus now holds its whole signal (children folded in): the duckers read their keys.
+        for (u32 b = 1; b < Bus_User0; ++b) ducking_[b] = run_duck(b, n);
         for (u32 b = 1; b < Bus_User0; ++b) fold_bus(b, n);
         f32* master = bus_buf_[Bus_Master];
+        // Reverb returns land in Master in unit order, then Master's own filters and EQ.
+        for (u32 u = 0; u < kReverbUnits; ++u) reverb_[u].process(reverb_buf_[u], master, n);
+        run_filter(bus_[Bus_Master].highpass, BiquadDesc::Type::HighPass, kHighpassOpen, master, n, mix_sample_);
+        run_filter(bus_[Bus_Master].lowpass, BiquadDesc::Type::LowPass, kLowpassOpen, master, n, mix_sample_);
         for (BiquadRT& q : bus_[Bus_Master].eq) q.process(master, n);
 
         // Master gain → look-ahead limiter (when on) → hard clip as the last safety.
         f32* dst = out + done * kChannels;
         BusRT& mb = bus_[Bus_Master];
         for (u32 i = 0; i < n; ++i) {
-            f32 l = master[i * 2] * mb.cur, r = master[i * 2 + 1] * mb.cur;
+            const f32 mg = mb.cur * mb.trim.next();
+            f32 l = master[i * 2] * mg, r = master[i * 2 + 1] * mg;
             if (mb.ramp_left) {
                 mb.cur += mb.inc;
                 if (--mb.ramp_left == 0) mb.cur = mb.target;
@@ -401,15 +525,63 @@ void Mixer::fold_bus(u32 b, u32 frames) {
     BusRT& bus = bus_[b];
     f32* src = bus_buf_[b];
     f32* dst = bus_buf_[bus.parent];
+    run_filter(bus.highpass, BiquadDesc::Type::HighPass, kHighpassOpen, src, frames, mix_sample_);
+    run_filter(bus.lowpass, BiquadDesc::Type::LowPass, kLowpassOpen, src, frames, mix_sample_);
     for (BiquadRT& q : bus.eq) q.process(src, frames);
+    bool sends = false;
+    for (const SendRamp& r : bus.send) sends = sends || !r.silent();
+    const f32* duck = b < Bus_User0 && ducking_[b] ? duck_buf_[b] : nullptr;
     for (u32 i = 0; i < frames; ++i) {
-        dst[i * 2] += src[i * 2] * bus.cur;
-        dst[i * 2 + 1] += src[i * 2 + 1] * bus.cur;
+        f32 g = bus.cur * bus.trim.next();
+        if (duck) g *= duck[i];
+        const f32 l = src[i * 2] * g, r = src[i * 2 + 1] * g;
+        dst[i * 2] += l;
+        dst[i * 2 + 1] += r;
+        if (sends) {
+            // Post-fader sends: what the bus passes on, at each unit's ramped level.
+            for (u32 u = 0; u < kReverbUnits; ++u) {
+                const f32 send = bus.send[u].next();
+                reverb_buf_[u][i * 2] += l * send;
+                reverb_buf_[u][i * 2 + 1] += r * send;
+            }
+        }
         if (bus.ramp_left) {
             bus.cur += bus.inc;
             if (--bus.ramp_left == 0) bus.cur = bus.target;
         }
     }
+}
+
+void Mixer::mix_to_bus(VoiceRT& v, u32 frames) {
+    f32* bus = bus_buf_[v.bus];
+    if (v.lowpass.target_hz <= 0.f && !v.lowpass.q.on) {
+        mix_voice(v, bus, frames);
+        return;
+    }
+    std::memset(voice_buf_, 0, sizeof(f32) * frames * kChannels);
+    mix_voice(v, voice_buf_, frames);
+    run_filter(v.lowpass, BiquadDesc::Type::LowPass, kLowpassOpen, voice_buf_, frames, mix_sample_);
+    for (u32 i = 0; i < frames * kChannels; ++i) bus[i] += voice_buf_[i];
+}
+
+bool Mixer::run_duck(u32 b, u32 frames) {
+    DuckRT& d = duck_[b];
+    if (d.idle()) return false;
+    // A peak envelope that holds about 50 ms, so a voice's zero crossings do not open the duck.
+    constexpr f32 kHold = 0.9995834f;  // exp(-1 / (0.05 * 48000))
+    const f32* key = bus_buf_[d.key];
+    f32* out = duck_buf_[b];
+    for (u32 i = 0; i < frames; ++i) {
+        const f32 peak = d.on ? math::max(std::fabs(key[i * 2]), std::fabs(key[i * 2 + 1])) : 0.f;
+        d.env = math::max(peak, d.env * kHold);
+        const f32 want = d.on && d.env > d.threshold ? d.depth : 1.f;
+        // A step too small to change the float lands on the target (a residual under 0.002 dB).
+        const f32 next = d.gain + (want - d.gain) * (want < d.gain ? d.attack : d.release);
+        d.gain = next == d.gain ? want : next;
+        if (d.env < 1e-20f) d.env = 0.f;
+        out[i] = d.gain;
+    }
+    return true;
 }
 
 void Mixer::publish_stats(f32 peak, f32 limiter_gain) {
