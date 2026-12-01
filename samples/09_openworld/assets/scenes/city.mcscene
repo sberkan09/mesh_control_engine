@@ -88688,9 +88688,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -88703,10 +88703,10 @@
       117.0,
       0.3
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5005,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -88732,9 +88732,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -88747,10 +88747,10 @@
       117.0,
       0.3
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5005,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -88776,9 +88776,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -88791,10 +88791,10 @@
       0.3,
       117.0
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5004,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -88820,9 +88820,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -88835,10 +88835,10 @@
       0.3,
       117.0
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5004,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -88864,9 +88864,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -88879,10 +88879,10 @@
       115.25,
       0.3
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5105,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -88908,9 +88908,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -88923,10 +88923,10 @@
       115.25,
       0.3
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5105,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -88952,9 +88952,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -88967,10 +88967,10 @@
       0.3,
       117.0
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5104,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -88996,9 +88996,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -89011,10 +89011,10 @@
       0.3,
       117.0
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5104,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -89040,9 +89040,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -89055,10 +89055,10 @@
       115.25,
       0.3
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5205,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -89084,9 +89084,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -89099,10 +89099,10 @@
       115.25,
       0.3
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5205,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -89128,9 +89128,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -89143,10 +89143,10 @@
       0.3,
       117.0
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5204,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -89172,9 +89172,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -89187,10 +89187,10 @@
       0.3,
       117.0
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5204,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -89216,9 +89216,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -89231,10 +89231,10 @@
       117.0,
       0.3
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5305,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -89260,9 +89260,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -89275,10 +89275,10 @@
       117.0,
       0.3
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5305,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -89304,9 +89304,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -89319,10 +89319,10 @@
       0.3,
       117.0
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5304,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -89348,9 +89348,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -89363,10 +89363,10 @@
       0.3,
       117.0
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5304,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -89392,9 +89392,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -89407,10 +89407,10 @@
       117.0,
       0.3
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5015,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -89436,9 +89436,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -89451,10 +89451,10 @@
       117.0,
       0.3
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5015,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -89480,9 +89480,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -89495,10 +89495,10 @@
       0.3,
       115.25
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5014,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -89524,9 +89524,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -89539,10 +89539,10 @@
       0.3,
       115.25
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5014,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -89568,9 +89568,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -89583,10 +89583,10 @@
       115.25,
       0.3
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5115,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -89612,9 +89612,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -89627,10 +89627,10 @@
       115.25,
       0.3
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5115,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -89656,9 +89656,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -89671,10 +89671,10 @@
       0.3,
       115.25
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5114,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -89700,9 +89700,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -89715,10 +89715,10 @@
       0.3,
       115.25
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5114,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -89744,9 +89744,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -89759,10 +89759,10 @@
       115.25,
       0.3
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5215,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -89788,9 +89788,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -89803,10 +89803,10 @@
       115.25,
       0.3
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5215,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -89832,9 +89832,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -89847,10 +89847,10 @@
       0.3,
       115.25
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5214,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -89876,9 +89876,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -89891,10 +89891,10 @@
       0.3,
       115.25
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5214,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -89920,9 +89920,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -89935,10 +89935,10 @@
       117.0,
       0.3
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5315,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -89964,9 +89964,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -89979,10 +89979,10 @@
       117.0,
       0.3
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5315,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -90008,9 +90008,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -90023,10 +90023,10 @@
       0.3,
       115.25
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5314,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -90052,9 +90052,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -90067,10 +90067,10 @@
       0.3,
       115.25
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5314,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -90096,9 +90096,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -90111,10 +90111,10 @@
       117.0,
       0.3
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5025,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -90140,9 +90140,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -90155,10 +90155,10 @@
       117.0,
       0.3
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5025,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -90184,9 +90184,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -90199,10 +90199,10 @@
       0.3,
       115.25
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5024,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -90228,9 +90228,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -90243,10 +90243,10 @@
       0.3,
       115.25
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5024,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -90272,9 +90272,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -90287,10 +90287,10 @@
       115.25,
       0.3
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5125,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -90316,9 +90316,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -90331,10 +90331,10 @@
       115.25,
       0.3
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5125,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -90360,9 +90360,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -90375,10 +90375,10 @@
       0.3,
       115.25
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5124,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -90404,9 +90404,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -90419,10 +90419,10 @@
       0.3,
       115.25
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5124,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -90448,9 +90448,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -90463,10 +90463,10 @@
       115.25,
       0.3
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5225,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -90492,9 +90492,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -90507,10 +90507,10 @@
       115.25,
       0.3
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5225,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -90536,9 +90536,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -90551,10 +90551,10 @@
       0.3,
       115.25
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5224,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -90580,9 +90580,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -90595,10 +90595,10 @@
       0.3,
       115.25
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5224,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -90624,9 +90624,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -90639,10 +90639,10 @@
       117.0,
       0.3
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5325,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -90668,9 +90668,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -90683,10 +90683,10 @@
       117.0,
       0.3
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5325,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -90712,9 +90712,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -90727,10 +90727,10 @@
       0.3,
       115.25
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5324,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -90756,9 +90756,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -90771,10 +90771,10 @@
       0.3,
       115.25
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5324,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -90800,9 +90800,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -90815,10 +90815,10 @@
       117.0,
       0.3
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5035,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -90844,9 +90844,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -90859,10 +90859,10 @@
       117.0,
       0.3
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5035,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -90888,9 +90888,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -90903,10 +90903,10 @@
       0.3,
       117.0
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5034,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -90932,9 +90932,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -90947,10 +90947,10 @@
       0.3,
       117.0
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5034,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -90976,9 +90976,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -90991,10 +90991,10 @@
       115.25,
       0.3
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5135,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -91020,9 +91020,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -91035,10 +91035,10 @@
       115.25,
       0.3
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5135,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -91064,9 +91064,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -91079,10 +91079,10 @@
       0.3,
       117.0
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5134,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -91108,9 +91108,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -91123,10 +91123,10 @@
       0.3,
       117.0
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5134,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -91152,9 +91152,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -91167,10 +91167,10 @@
       115.25,
       0.3
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5235,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -91196,9 +91196,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -91211,10 +91211,10 @@
       115.25,
       0.3
      ],
-     "count": 209,
+     "count": 419,
      "seed": 5235,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -91240,9 +91240,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -91255,10 +91255,10 @@
       0.3,
       117.0
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5234,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -91284,9 +91284,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -91299,10 +91299,10 @@
       0.3,
       117.0
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5234,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -91328,9 +91328,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -91343,10 +91343,10 @@
       117.0,
       0.3
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5335,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -91372,9 +91372,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -91387,10 +91387,10 @@
       117.0,
       0.3
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5335,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -91416,9 +91416,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -91431,10 +91431,10 @@
       0.3,
       117.0
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5334,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
@@ -91460,9 +91460,9 @@
      "mesh": "guid:095f087c-4166-5218-bbda-cf64a6dc0f98",
      "material": "guid:f44065fa-fd2b-5573-acca-d2785f9ac433",
      "tint": [
-      1.2,
       1.7,
-      0.95,
+      2.3,
+      1.3,
       1
      ],
      "tint_variation": [
@@ -91475,10 +91475,10 @@
       0.3,
       117.0
      ],
-     "count": 212,
+     "count": 425,
      "seed": 5334,
-     "scale_min": 0.55,
-     "scale_max": 0.8,
+     "scale_min": 0.4,
+     "scale_max": 0.55,
      "wind_amplitude": 0.0,
      "wind_frequency": 0.7,
      "wind_height": 0.3,
