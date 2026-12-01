@@ -11,7 +11,7 @@ number of floors, so no window is cut off at a corner.
 Textures (assets/models/buildings/Textures/, 512 px, tiling, drawn here, seeded; original to this repo, CC0), per facade style
 `<style>_color.jpg`, `_normal.jpg` (import srgb false), `_orm.jpg` (R occlusion, G roughness, B metallic; srgb false) and
 `_emissive.jpg` (the lit windows):
-    one tile = 4 bays x 4 floors (12 m x 12.8 m); the ground band `shop_*` is 4 bays x 6 m.
+    one tile = 4 bays x 4 floors (12 m x 12.8 m); the ground band `shop_*` is 4 bays x 12 m (4.5 m used).
 Styles: glass_tower, concrete_office, brick, stucco, modern_white; shop_a, shop_b; `trim` (concrete) and `roof` (gravel) are plain.
 """
 import json
@@ -35,7 +35,7 @@ FLOOR = 3.2      # metres per floor (snapped per building)
 TILE_BAYS = 4
 TILE_FLOORS = 4
 GROUND_H = 4.5   # metres: the shop band
-SHOP_TILE_H = 6.0
+SHOP_TILE_H = 12.0   # M-VISUAL9: a square 12 m x 12 m tile, so 4 interior cells are 3 m x 3 m rooms, one per bay and a pane inside the bottom row
 
 # name: (wall colour, frame colour, glass colour, window width, window height, sill, wall roughness, kind)
 STYLES = {
@@ -141,7 +141,7 @@ def _facade(name, seed):
 
 def _shop(name, fascia, seed):
     rng = np.random.default_rng(seed)
-    h = int(N * 0.5)                                    # 512 x 256: four bays x 6 m
+    h = N                                               # 512 x 512: four bays x 12 m (M-VISUAL9; it was 512 x 256, four bays x 6 m)
     cw = N // 4
     color = np.zeros((h, N, 3), np.float32)
     height = np.ones((h, N), np.float32)
@@ -159,7 +159,7 @@ def _shop(name, fascia, seed):
     fas = slice(top, top + int(0.9 * px))              # fascia / sign band under the cornice
     color[fas] = np.array(fascia, np.float32) * (0.9 + 0.2 * grain[fas])[..., None]
     height[fas] = 1.1
-    win_top, win_bot = top + int(1.1 * px), h - int(0.7 * px)
+    win_top, win_bot = top + int(1.6 * px), h - int(0.7 * px)   # the pane runs 0.7..2.9 m: inside the bottom 3 m row of the interior cells
     door_bay = int(rng.integers(0, 4))
     for bx in range(4):
         x0 = bx * cw + int(cw * 0.08)
@@ -246,8 +246,8 @@ def _walls(prim, x0, x1, z0, z1, y0, y1, bays_fn, floors, u_tile_m=None, v_tile=
         bays = max(1, round(length / BAY))
         u1 = bays / TILE_BAYS
         # glTF's v runs down the image: the wall's bottom is v = 1, the top v = 1 - (its height in tiles); the shop band fills the
-        # lower 0.75 of its tile whatever the wall's height (a short building squashes it a little)
-        v_top = 0.25 if ground else 1.0 - floors / TILE_FLOORS
+        # lower 0.375 of its square 12 m tile (4.5 m of 12 m)
+        v_top = 1.0 - GROUND_H / SHOP_TILE_H if ground else 1.0 - floors / TILE_FLOORS
         prim.quad(corners, [(0, 1), (u1, 1), (u1, v_top), (0, v_top)], n)
 
 
@@ -328,9 +328,10 @@ def _material(name, tex_dir):
         m["emissiveTexture"] = tex("emissive")
         m["emissiveFactor"] = [1.0, 1.0, 1.0]
         m["extensions"] = {"KHR_materials_emissive_strength": {"emissiveStrength": 0.5}}
-    if name in STYLES:
+    if name in STYLES or name.startswith("shop_"):
         # M-VISUAL4 5: a room behind every window of the upper floors (one repeat = TILE_BAYS x TILE_FLOORS cells; the glass is
-        # the only mirror-smooth texel, which is the shader's window mask). The shop band's tile is not a square grid: no rooms.
+        # the only mirror-smooth texel, which is the shader's window mask). M-VISUAL9: the shop tile is a square 12 m grid too,
+        # so 4 cells make a 3 m x 3 m room behind each shopfront pane.
         m["extras"] = {"mce_interior_cells": TILE_BAYS}
     return m, uris
 
