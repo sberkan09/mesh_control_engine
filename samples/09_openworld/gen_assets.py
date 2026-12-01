@@ -1726,11 +1726,11 @@ def lot_hedges(s):
             cx, cz = (x0 + x1) / 2, (z0 + z1) / 2
             for name, (x, z, hx, hz) in (("north", (cx, z0 + 0.8, (x1 - x0) / 2, 0.3)), ("south", (cx, z1 - 0.8, (x1 - x0) / 2, 0.3)),
                                          ("west", (x0 + 0.8, cz, 0.3, (z1 - z0) / 2)), ("east", (x1 - 0.8, cz, 0.3, (z1 - z0) / 2))):
-                count = int(2 * max(hx, hz) / 1.1)
+                count = int(2 * max(hx, hz) / 0.55)
                 s.add("Hedge %d_%d %s" % (i, j, name), {"LocalTransform": tf((x, 0.0, z)),
-                      "Foliage3D": {"mesh": "guid:" + g, "material": "guid:" + G_MAT["grass"], "tint": [1.2, 1.7, 0.95, 1],
+                      "Foliage3D": {"mesh": "guid:" + g, "material": "guid:" + G_MAT["grass"], "tint": [1.7, 2.3, 1.3, 1],
                                     "tint_variation": [0.15, 0.2, 0.1, 1], "half_extents": [round(hx, 2), round(hz, 2)], "count": count,
-                                    "seed": 5000 + i * 100 + j * 10 + len(name), "scale_min": 0.55, "scale_max": 0.8, "wind_amplitude": 0.0,
+                                    "seed": 5000 + i * 100 + j * 10 + len(name), "scale_min": 0.4, "scale_max": 0.55, "wind_amplitude": 0.0,
                                     "wind_frequency": 0.7, "wind_height": 0.3, "wind_gust": 0.0, "wind_flutter": 0.0, "cull_distance": 70,
                                     "cast_shadows": 0}})
 
