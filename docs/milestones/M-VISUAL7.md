@@ -16,3 +16,4 @@ Fresh day frame `notes/audit-day-3.png` after #1387. Content-only steps; record 
 | # | Step | State |
 |---|---|---|
 | 1 | Building lots are bare dark lawn (only the park lawns had grass tufts). Strip of the park tuft mesh, half the park density, 3..13 m inside each block edge behind the hedge | done 2026-11-30 (`lot_grass`, 256 `Lot` strips; `notes/lotgrass-after.png`; no new mesh) |
+| 2 | Lot lawn is one green. Sparse dry-yellow tufts (the same tuft mesh, tint 1.5/1.25/0.45, 0.08 per m2) among the lot grass | tried 2026-12-01, not shipped: at that density and the day exposure the yellow tufts are not told apart from the green ones in the frame (`notes/drygrass-after.png`); it needs a flower or dry-grass mesh of its own (new golden row), or a lawn material with a colour map |
