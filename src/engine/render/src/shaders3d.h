@@ -1038,7 +1038,8 @@ vec2 parallax_uv(vec3 p, vec3 n, vec2 uv, float view_depth) {
 // Jacobian, is slab-tested against a room box one cell wide and high and 0.6..1.0 cells deep (hashed per cell); the face
 // it meets sets the albedo (a hashed wall tint, a dark floor, a light ceiling; which is up comes from the uv frame) and
 // how much of the window's own emission (a point lamp under the ceiling, soft falloff) and of the daylight it gets. g_int_mask (the glass:
-// a mirror-smooth texel) is set by the caller; g_int_lamp multiplies the emission there, g_int_day the irradiance.
+// a mirror-smooth texel) is set by the caller; g_int_lamp multiplies the emission there, g_int_day the irradiance. The daylight
+// share is 0.15 of the room albedo (M-VISUAL9: at 0.4 the rooms read as bright flat panels at noon, see docs/milestones/M-VISUAL7.md).
 #define MCE_GLSL_INTERIOR R"(
 float g_int_mask = 0.0;
 vec3 g_int_lamp = vec3(1.0), g_int_day = vec3(0.0);
@@ -1085,7 +1086,7 @@ void interior_room(vec3 p, vec3 n, vec3 v, vec2 uv) {
     float glass = 1.0 - (0.04 + 0.96 * pow(1.0 - vn, 5.0));
     vec3 q = vec3(h.x, b.y > 0.0 ? h.y : 1.0 - h.y, h.z) - vec3(0.5, 0.85, 0.55);
     g_int_lamp = alb * (lamp * 2.4 / (1.0 + 6.0 * dot(q, q))) * glass;
-    g_int_day = alb * (day * 0.4 * (1.0 - 0.6 * h.z)) * glass;
+    g_int_day = alb * (day * 0.15 * (1.0 - 0.6 * h.z)) * glass;
 }
 )"
 
