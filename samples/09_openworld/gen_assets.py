@@ -818,16 +818,16 @@ def paint(key, boxes, colour):
     return {"mesh": "guid:" + g, "material": "guid:" + G_MAT[colour], "cast_shadows": 0}
 
 
-def grass_cover(scene, name, cx, cz, hw, hd, seed, density=1.0):
+def grass_cover(scene, name, cx, cz, hw, hd, seed, density=1.0, material="grass", suffix=" grass", tint=(0.55, 0.85, 0.4, 1), variation=(0.7, 0.8, 0.55, 1)):
     """M-VISUAL4 1: instanced grass tufts over a park lawn (Foliage3D: GPU-culled, wind-swayed). A tuft is five thin upright blades in one mesh;
     the lawn's top is y = 0.1. About 1 tuft per m2, culled past 45 m, so a park costs nothing when it is out of sight."""
     blades = [(0.00, 0.14, 0.00, 0.03, 0.28, 0.03), (0.05, 0.10, 0.03, 0.025, 0.20, 0.025), (-0.05, 0.12, 0.02, 0.025, 0.24, 0.025),
               (0.02, 0.09, -0.05, 0.025, 0.18, 0.025), (-0.03, 0.11, -0.04, 0.025, 0.22, 0.025)]
     g = surface_mesh("tuft_grass", blades, SURFACES["grass"][0])
     count = int(4 * hw * hd * density)
-    scene.add(name + " grass", {"LocalTransform": tf((cx, 0.1, cz)),
-                                "Foliage3D": {"mesh": "guid:" + g, "material": "guid:" + G_MAT["grass"], "tint": [0.55, 0.85, 0.4, 1],
-                                              "tint_variation": [0.7, 0.8, 0.55, 1], "half_extents": [round(hw, 2), round(hd, 2)], "count": count,
+    scene.add(name + suffix, {"LocalTransform": tf((cx, 0.1, cz)),
+                                "Foliage3D": {"mesh": "guid:" + g, "material": "guid:" + G_MAT[material], "tint": list(tint),
+                                              "tint_variation": list(variation), "half_extents": [round(hw, 2), round(hd, 2)], "count": count,
                                               "seed": seed, "scale_min": 1.0, "scale_max": 2.0, "wind_amplitude": 0.06, "wind_frequency": 0.7,
                                               "wind_height": 0.3, "wind_gust": 0.3, "wind_flutter": 0.01, "cull_distance": 45, "cast_shadows": 0}})
 
@@ -1745,6 +1745,10 @@ def lot_grass(s):
             for k, (x, z, hx, hz) in enumerate(((cx, z0 + 8.0, (x1 - x0) / 2 - 3, 5.0), (cx, z1 - 8.0, (x1 - x0) / 2 - 3, 5.0),
                                                 (x0 + 8.0, cz, 5.0, (z1 - z0) / 2 - 3), (x1 - 8.0, cz, 5.0, (z1 - z0) / 2 - 3))):
                 grass_cover(s, "Lot %d_%d %d" % (i, j, k), x, z, hx, hz, 7000 + i * 100 + j * 10 + k, 0.5)
+                # M-VISUAL8 3: sparse wildflower tufts, the same blades in the white and yellow paint materials
+                for m, colour in enumerate(("marking_white", "marking_yellow")):
+                    grass_cover(s, "Lot %d_%d %d" % (i, j, k), x, z, hx, hz, 8000 + m * 1000 + i * 100 + j * 10 + k, 0.05,
+                                material=colour, suffix=" flowers %d" % m, tint=(1, 1, 1, 1), variation=(0.1, 0.1, 0.1, 1))
 
 
 def lawn_bands(s):
