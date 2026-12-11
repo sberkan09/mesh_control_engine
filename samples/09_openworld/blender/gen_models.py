@@ -4,7 +4,7 @@
     pip install bpy numpy           (the `bpy` wheel is Blender as a module; or run it inside Blender: blender -b --python gen_models.py)
     python3 samples/09_openworld/blender/gen_models.py
 
-Writes assets/models/props/{tree_oak,tree_pine,bush,lamp_post,hydrant,bench,bin}.glb. One unit is one metre, +Y is up
+Writes assets/models/props/{tree_oak,tree_pine,bush,hedge,lamp_post,hydrant,bench,bin}.glb. One unit is one metre, +Y is up
 (the glTF exporter converts from Blender's Z-up), the origin is the middle of the base, rotation and scale are applied, one
 mesh per prop. Trees and bushes are real canopies: crowns of alpha-masked leaf cards (cut-out textures from tools/gen_prop_textures.py,
 referenced as external files next to the .glb, Textures/*.png, like the Kenney models), smooth tapered bark tubes with a bark colour and
@@ -265,6 +265,39 @@ def bush():
     return p.build()
 
 
+def hedge():
+    """M-VISUAL12 1: one smooth hedge lump for the lot-edge Foliage3D rows (the `bush` card crown read jagged and dark up close). A flattened,
+    softly lumpy dome 0.85 m in radius and 0.8 m high, subdivision-smooth with continuous normals so neighbouring instances merge into one
+    rounded green wall; flat bottom at z = 0; box-projected UVs (the Foliage3D material supplies the texture)."""
+    rng = random.Random(7)
+    bm = bmesh.new()
+    bmesh.ops.create_icosphere(bm, subdivisions=3, radius=1.0)
+    phase = [rng.uniform(0, 6.283) for _ in range(6)]
+    for v in bm.verts:
+        d = v.co.normalized()
+        lump = (0.06 * math.sin(3.1 * d.x + phase[0]) * math.cos(2.7 * d.y + phase[1]) + 0.04 * math.sin(5.3 * d.z + 4.1 * d.x + phase[2])
+                + 0.025 * math.sin(9.0 * d.y + 7.0 * d.z + phase[3]))
+        r = 1.0 + lump
+        v.co = Vector((d.x * r * 0.85, d.y * r * 0.85, max(d.z * r * 0.8, 0.0)))
+    for f in bm.faces:
+        f.smooth = True
+    uv = bm.loops.layers.uv.new("UVMap")
+    for f in bm.faces:
+        n = f.normal
+        ax = max(range(3), key=lambda i: abs(n[i]))
+        for loop in f.loops:
+            c = loop.vert.co
+            loop[uv].uv = ((c.y, c.z) if ax == 0 else (c.x, c.z) if ax == 1 else (c.x, c.y))
+    mesh = bpy.data.meshes.new("hedge")
+    bm.to_mesh(mesh)
+    bm.free()
+    mesh.materials.append(material("leaf"))
+    obj = bpy.data.objects.new("hedge", mesh)
+    obj["textured"] = True
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
 def lamp_post():
     """A 5.5 m pole on a plinth with an arm reaching 0.9 m along +X to the lamp head (the scene puts the glowing head there)."""
     p = Prop("lamp_post")
@@ -360,5 +393,5 @@ def export(obj):
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    for build in (tree_oak, tree_pine, bush, lamp_post, hydrant, bench, trash_bin):
+    for build in (tree_oak, tree_pine, bush, hedge, lamp_post, hydrant, bench, trash_bin):
         export(build())

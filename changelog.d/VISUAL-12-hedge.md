@@ -1,0 +1,1 @@
+- M-VISUAL12 1: smooth Blender `hedge.glb` (320 triangles, continuous normals) for the 09_openworld lot-edge hedge rows, replacing the jagged alpha-card `bush` there (content only; new cook golden row).

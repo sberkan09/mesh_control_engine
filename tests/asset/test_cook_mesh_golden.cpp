@@ -525,6 +525,7 @@ const Golden kGolden[] = {
     {"samples/09_openworld/models/props/bench.glb", 0x33665d36c140815bull},
     {"samples/09_openworld/models/props/bin.glb", 0x6e148167e95d0da1ull},
     {"samples/09_openworld/models/props/bush.glb", 0xdaf86c6436a3c3b4ull},
+    {"samples/09_openworld/models/props/hedge.glb", 0xb12fc011dc257b51ull},
     {"samples/09_openworld/models/props/hydrant.glb", 0x39538b5014170a5aull},
     {"samples/09_openworld/models/props/lamp_post.glb", 0xe50052e39bffe033ull},
     {"samples/09_openworld/models/props/tree_oak.glb", 0xfe64487201462443ull},

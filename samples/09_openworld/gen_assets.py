@@ -32,7 +32,7 @@ def guid(name):
 
 G_BOX = guid("models/box.glb")
 TP = "third_party/"
-PROPS = ["tree_oak", "tree_pine", "bush", "lamp_post", "hydrant", "bench", "bin"]
+PROPS = ["tree_oak", "tree_pine", "bush", "hedge", "lamp_post", "hydrant", "bench", "bin"]
 CAR_MODELS = ["sedan", "sedan-sports", "taxi", "suv", "delivery", "police"]
 CHARACTERS = ["character-a", "character-b", "character-c", "character-d", "character-e", "character-f"]
 DOWNTOWN_MODELS = [("building-m", 3.15), ("building-n", 2.48), ("building-l", 2.27), ("building-skyscraper-a", 2.88),
@@ -1719,7 +1719,7 @@ def lot_hedges(s):
     """M-VISUAL7 2: a hedge of bushes along the four sides of every block, 0.8 m inside the lot edge, so the lawn no longer runs straight into the
     paving. One Foliage3D per side scatters the bush model (a slab hedge read as lawn, see docs/milestones/M-VISUAL7.md): GPU instanced, culled
     past 70 m, no collider (nothing walks there)."""
-    g = guid("models/props/bush.glb")
+    g = guid("models/props/hedge.glb")
     for j in range(GRID - 1):
         for i in range(GRID - 1):
             x0, x1, z0, z1 = block_bounds(i, j)
@@ -1730,7 +1730,7 @@ def lot_hedges(s):
                 s.add("Hedge %d_%d %s" % (i, j, name), {"LocalTransform": tf((x, 0.0, z)),
                       "Foliage3D": {"mesh": "guid:" + g, "material": "guid:" + G_MAT["grass"], "tint": [1.7, 2.3, 1.3, 1],
                                     "tint_variation": [0.15, 0.2, 0.1, 1], "half_extents": [round(hx, 2), round(hz, 2)], "count": count,
-                                    "seed": 5000 + i * 100 + j * 10 + len(name), "scale_min": 0.4, "scale_max": 0.55, "wind_amplitude": 0.0,
+                                    "seed": 5000 + i * 100 + j * 10 + len(name), "scale_min": 0.5, "scale_max": 0.65, "wind_amplitude": 0.0,
                                     "wind_frequency": 0.7, "wind_height": 0.3, "wind_gust": 0.0, "wind_flutter": 0.0, "cull_distance": 70,
                                     "cast_shadows": 0}})
 
