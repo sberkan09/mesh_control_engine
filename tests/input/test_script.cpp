@@ -3,6 +3,8 @@
 
 #include <doctest/doctest.h>
 
+#include <string>
+
 #include "mce/input/script.h"
 
 using namespace mce;

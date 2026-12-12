@@ -7,6 +7,8 @@ Milestone naming note: the FR tables in REQUIREMENTS carry indicative M0–M5 ta
 
 ---
 
+Items deferred at the 0.10.0 release: [milestones/DEFERRED-0.10.0.md](milestones/DEFERRED-0.10.0.md).
+
 ## 1. Milestone DAG (dependency order)
 
 ```mermaid
